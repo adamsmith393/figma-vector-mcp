@@ -19,6 +19,7 @@
     "setup": "./scripts/setup.sh",
     "build": "tsup",
     "dev": "tsup --watch",
+    "build:plugin": "esbuild src/figma-plugin/code.js --bundle --outfile=src/figma-plugin/code.bundle.js --platform=browser --format=iife",
     "pub:release": "bun run build && npm publish"
   },
   "dependencies": {
