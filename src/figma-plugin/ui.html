@@ -176,7 +176,8 @@
   let ws = null;
   let channel = null;
   const pendingRequests = new Map(); // id → { resolve, reject, timeout }
-  const TIMEOUT_MS = parseInt(localStorage.getItem('fvmcp_timeout') || '10000', 10);
+  let TIMEOUT_MS = 10000;
+  try { TIMEOUT_MS = parseInt(localStorage.getItem('fvmcp_timeout') || '10000', 10); } catch (e) {}
 
   // ── Views ────────────────────────────────────────────────────────────────
   function showView(name) {
