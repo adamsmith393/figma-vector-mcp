@@ -22,7 +22,7 @@
     "pub:release": "bun run build && npm publish"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.13.1",
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "uuid": "latest",
     "ws": "latest",
     "zod": "3.22.4"
