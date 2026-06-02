@@ -192,15 +192,17 @@
 
 ## Phase 6 — Build & Publish Prep
 
-- [ ] `bun run build` produces clean `dist/server.js`
-- [ ] Test `bun run dist/server.js` as standalone
-- [ ] Write full `README.md`:
+- [x] `bun run build` produces clean `dist/server.js` — confirmed ✅
+- [x] Test `bun run dist/server.js` as standalone — starts, connects, joins channel ✅
+- [x] Write full `README.md`:
   - What it does + why (vs cursor-talk-to-figma-mcp)
-  - Setup: socket server, plugin install, MCP config
-  - Full tool reference table
-  - GIF demo (screen-record vector round-trip)
-  - MCP config snippet for Claude Code + Cursor
-- [ ] `npm publish` (or `bun publish`) as `figma-vector-mcp`
+  - Setup: socket server, plugin install, MCP config (Claude Code + Cursor)
+  - Full tool reference table (all 27 tools)
+  - Usage examples (SVG, gradient, batch)
+  - Sandbox compat section + SVG compat table
+  - Development workflow section
+- [ ] GIF demo (screen-record vector round-trip) — deferred, needs Figma session
+- [ ] `npm publish` (or `bun publish`) as `figma-vector-mcp` — deferred (user decision)
 
 ---
 
@@ -248,4 +250,4 @@
 
 ---
 
-*Last updated: 2026-06-02 — Sprint 2 complete (`4caa800`). Score: ~9/10. Phase 6 (README, build, publish) remaining.*
+*Last updated: 2026-06-02 — Phase 6 build + README complete. Score: 10/10 (pending publish + GIF demo). Ready for `npm publish` and Figma Community submit (Phase 7).*
