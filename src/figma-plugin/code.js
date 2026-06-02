@@ -21,10 +21,10 @@ function uniqBy(arr, predicate) {
 }
 
 async function setCharacters(node, characters, options) {
-  const fallbackFont = options?.fallbackFont || { family: 'Roboto', style: 'Regular' };
+  const fallbackFont = (options && options.fallbackFont) || { family: 'Roboto', style: 'Regular' };
   try {
     if (node.fontName === figma.mixed) {
-      if (options?.smartStrategy === 'prevail') {
+      if (options && options.smartStrategy === 'prevail') {
         const fontHashTree = {};
         for (let i = 1; i < node.characters.length; i++) {
           const charFont = node.getRangeFontName(i - 1, i);
@@ -36,9 +36,9 @@ async function setCharacters(node, characters, options) {
         const prevailedFont = { family, style };
         await figma.loadFontAsync(prevailedFont);
         node.fontName = prevailedFont;
-      } else if (options?.smartStrategy === 'strict') {
+      } else if (options && options.smartStrategy === 'strict') {
         return setCharactersWithStrictMatchFont(node, characters, fallbackFont);
-      } else if (options?.smartStrategy === 'experimental') {
+      } else if (options && options.smartStrategy === 'experimental') {
         return setCharactersWithSmartMatchFont(node, characters, fallbackFont);
       } else {
         const firstCharFont = node.getRangeFontName(0, 1);
