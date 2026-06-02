@@ -249,8 +249,8 @@ function resolveParent(parentId) {
 }
 
 function applyPosition(node, x, y) {
-  node.x = x ?? 0;
-  node.y = y ?? 0;
+  node.x = (x != null) ? x : 0;
+  node.y = (y != null) ? y : 0;
 }
 
 function selectAndFocus(nodes) {
@@ -318,7 +318,7 @@ async function createFrame(params) {
   node.name = name || 'Frame';
   node.resize(width, height);
   applyPosition(node, x, y);
-  if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: fillColor.a ?? 1 }];
+  if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: (fillColor.a != null) ? fillColor.a : 1 }];
   resolveParent(parentId).appendChild(node);
   selectAndFocus([node]);
   return nodeInfo(node);
@@ -330,7 +330,7 @@ async function createRectangle(params) {
   node.name = name || 'Rectangle';
   node.resize(width, height);
   applyPosition(node, x, y);
-  if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: fillColor.a ?? 1 }];
+  if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: (fillColor.a != null) ? fillColor.a : 1 }];
   resolveParent(parentId).appendChild(node);
   selectAndFocus([node]);
   return nodeInfo(node);
@@ -342,7 +342,7 @@ async function createEllipse(params) {
   node.name = name || 'Ellipse';
   node.resize(width, height);
   applyPosition(node, x, y);
-  if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: fillColor.a ?? 1 }];
+  if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: (fillColor.a != null) ? fillColor.a : 1 }];
   resolveParent(parentId).appendChild(node);
   selectAndFocus([node]);
   return nodeInfo(node);
@@ -356,7 +356,7 @@ async function createText(params) {
   await setCharacters(node, text);
   node.fontSize = fontSize;
   applyPosition(node, x, y);
-  if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: fillColor.a ?? 1 }];
+  if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: (fillColor.a != null) ? fillColor.a : 1 }];
   resolveParent(parentId).appendChild(node);
   selectAndFocus([node]);
   return nodeInfo(node);
