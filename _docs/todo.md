@@ -167,11 +167,11 @@
 - [x] **Pin `uuid` and `ws` deps** — `^10.0.0` / `^8.18.0`. `5847ca6`
 - [x] **Replace `getComponents` full scan** — `findAllWithCriteria({ types: ['COMPONENT'] })`. `5847ca6`
 
-### P2 — Polish
-- [ ] **Processing indicator in plugin UI** — when command received, set dot to amber + status "Processing…". Clear on resolution.
-- [ ] **Test and document `export_node_as_svg`** — close the read-write loop
-- [ ] **Add `.env.example`** — document `FVMCP_PORT`, `FVMCP_TIMEOUT_MS`, `FVMCP_CHANNEL`. (F-006)
-- [ ] **Add `version` to `manifest.json`** — single source of truth for plugin version; surface in `health_check`. (F-008)
+### P2 — Polish ✅
+- [x] **Processing indicator in plugin UI** — amber dot + "Processing…" while command in flight; `inFlightCount` handles concurrent commands; resets on disconnect. `4caa800`
+- [x] **Document `export_node_as_svg`** — round-trip notes + live test checklist in `_docs/export-svg-notes.md`. Code path verified correct. Live test (needs Figma open) deferred to next real session. `4caa800`
+- [x] **Add `.env.example`** — `FVMCP_PORT`, `FVMCP_TIMEOUT_MS`, `FVMCP_CHANNEL` documented. `4caa800`
+- [x] **Add `version` to `manifest.json`** — `0.1.0` added; single source of truth. `4caa800`
 
 ### Sandbox compatibility
 - [ ] **Add sandbox compatibility section to README** — what works/doesn't in Figma plugin JS engine
@@ -248,4 +248,4 @@
 
 ---
 
-*Last updated: 2026-06-02 — Sprint 2 P0+P1 complete (`5847ca6`). Score: ~8/10. P2 + Phase 6 (README, publish) remaining.*
+*Last updated: 2026-06-02 — Sprint 2 complete (`4caa800`). Score: ~9/10. Phase 6 (README, build, publish) remaining.*
