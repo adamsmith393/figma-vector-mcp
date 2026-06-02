@@ -96,7 +96,9 @@ function connectToFigma() {
 
 async function joinChannel(channel: string): Promise<void> {
   if (!ws || ws.readyState !== WebSocket.OPEN) throw new Error("Not connected to socket relay");
-  await sendCommandToFigma("join", { channel });
+  // Join is handled by the relay at transport level — it does not send a response message.
+  // Send directly via ws.send() to avoid registering a pendingRequest that would always time out.
+  ws.send(JSON.stringify({ type: "join", channel }));
   currentChannel = channel;
   log.info(`Joined channel: ${channel}`);
 }
@@ -298,6 +300,28 @@ server.tool(
   async (params) => {
     try { return ok(await sendCommandToFigma("create_text", params)); }
     catch (e) { return err("create_text", e); }
+  }
+);
+
+// ── Gradient fill ───────────────────────────────────────────────────────────
+
+const GradientStop = z.object({
+  color: Color.describe("Stop color (RGB 0–255, alpha 0–1)"),
+  position: z.number().min(0).max(1).describe("Stop position along the gradient (0 = start, 1 = end)"),
+});
+
+server.tool(
+  "set_gradient_fill",
+  "Apply a linear or radial gradient fill to a Figma node. Replaces any existing fills. Stops must be sorted by position (0 → 1).",
+  {
+    ...NodeId,
+    type: z.enum(["LINEAR", "RADIAL"]).default("LINEAR").describe("Gradient type"),
+    stops: z.array(GradientStop).min(2).describe("At least 2 colour stops, sorted by position 0→1"),
+    angle: z.number().min(0).max(360).optional().default(0).describe("Rotation in degrees — 0 = top→bottom, 90 = left→right (LINEAR only)"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_gradient_fill", params)); }
+    catch (e) { return err("set_gradient_fill", e); }
   }
 );
 

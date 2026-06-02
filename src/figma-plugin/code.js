@@ -1,649 +1,623 @@
-// Figma Vector MCP — plugin main thread
-// Handles all Figma API commands dispatched from ui.html via postMessage.
-//
-// Architecture: WebSocket lives in ui.html (not sandboxed).
-// Commands flow: WS → ui.html → postMessage → here → Figma API → postMessage → ui.html → WS
-//
-// NOTE: The Figma plugin sandbox does NOT support ES module imports.
-// setCharacters is inlined below from setcharacters.js (source: sonnylazuardi, MIT).
-
-// ─── setCharacters (inlined — Copyright (c) 2025 sonnylazuardi, MIT License) ─
-
-function uniqBy(arr, predicate) {
-  const cb = typeof predicate === 'function' ? predicate : (o) => o[predicate];
-  return Array.from(
-    arr.reduce(function(map, item) {
-      const key = item === null || item === undefined ? item : cb(item);
-      map.has(key) || map.set(key, item);
-      return map;
-    }, new Map()).values()
-  );
-}
-
-async function setCharacters(node, characters, options) {
-  const fallbackFont = (options && options.fallbackFont) || { family: 'Roboto', style: 'Regular' };
-  try {
-    if (node.fontName === figma.mixed) {
-      if (options && options.smartStrategy === 'prevail') {
-        const fontHashTree = {};
-        for (let i = 1; i < node.characters.length; i++) {
-          const charFont = node.getRangeFontName(i - 1, i);
-          const key = `${charFont.family}::${charFont.style}`;
-          fontHashTree[key] = fontHashTree[key] ? fontHashTree[key] + 1 : 1;
+"use strict";
+(() => {
+  // src/figma-plugin/code.src.js
+  function uniqBy(arr, predicate) {
+    const cb = typeof predicate === "function" ? predicate : (o) => o[predicate];
+    return Array.from(
+      arr.reduce(function(map, item) {
+        const key = item === null || item === void 0 ? item : cb(item);
+        map.has(key) || map.set(key, item);
+        return map;
+      }, /* @__PURE__ */ new Map()).values()
+    );
+  }
+  async function setCharacters(node, characters, options) {
+    const fallbackFont = options && options.fallbackFont || { family: "Roboto", style: "Regular" };
+    try {
+      if (node.fontName === figma.mixed) {
+        if (options && options.smartStrategy === "prevail") {
+          const fontHashTree = {};
+          for (let i = 1; i < node.characters.length; i++) {
+            const charFont = node.getRangeFontName(i - 1, i);
+            const key = `${charFont.family}::${charFont.style}`;
+            fontHashTree[key] = fontHashTree[key] ? fontHashTree[key] + 1 : 1;
+          }
+          const prevailedTreeItem = Object.entries(fontHashTree).sort((a, b) => b[1] - a[1])[0];
+          const [family, style] = prevailedTreeItem[0].split("::");
+          const prevailedFont = { family, style };
+          await figma.loadFontAsync(prevailedFont);
+          node.fontName = prevailedFont;
+        } else if (options && options.smartStrategy === "strict") {
+          return setCharactersWithStrictMatchFont(node, characters, fallbackFont);
+        } else if (options && options.smartStrategy === "experimental") {
+          return setCharactersWithSmartMatchFont(node, characters, fallbackFont);
+        } else {
+          const firstCharFont = node.getRangeFontName(0, 1);
+          await figma.loadFontAsync(firstCharFont);
+          node.fontName = firstCharFont;
         }
-        const prevailedTreeItem = Object.entries(fontHashTree).sort((a, b) => b[1] - a[1])[0];
-        const [family, style] = prevailedTreeItem[0].split('::');
-        const prevailedFont = { family, style };
-        await figma.loadFontAsync(prevailedFont);
-        node.fontName = prevailedFont;
-      } else if (options && options.smartStrategy === 'strict') {
-        return setCharactersWithStrictMatchFont(node, characters, fallbackFont);
-      } else if (options && options.smartStrategy === 'experimental') {
-        return setCharactersWithSmartMatchFont(node, characters, fallbackFont);
       } else {
-        const firstCharFont = node.getRangeFontName(0, 1);
-        await figma.loadFontAsync(firstCharFont);
-        node.fontName = firstCharFont;
+        await figma.loadFontAsync({ family: node.fontName.family, style: node.fontName.style });
       }
-    } else {
-      await figma.loadFontAsync({ family: node.fontName.family, style: node.fontName.style });
+    } catch (err) {
+      console.warn(`Failed to load font, using fallback "${fallbackFont.family} ${fallbackFont.style}"`, err);
+      await figma.loadFontAsync(fallbackFont);
+      node.fontName = fallbackFont;
     }
-  } catch (err) {
-    console.warn(`Failed to load font, using fallback "${fallbackFont.family} ${fallbackFont.style}"`, err);
+    try {
+      node.characters = characters;
+      return true;
+    } catch (err) {
+      console.warn("Failed to set characters. Skipped.", err);
+      return false;
+    }
+  }
+  async function setCharactersWithStrictMatchFont(node, characters, fallbackFont) {
+    const fontHashTree = {};
+    for (let i = 1; i < node.characters.length; i++) {
+      const startIdx = i - 1;
+      const startCharFont = node.getRangeFontName(startIdx, i);
+      const startCharFontVal = `${startCharFont.family}::${startCharFont.style}`;
+      while (i < node.characters.length) {
+        i++;
+        const charFont = node.getRangeFontName(i - 1, i);
+        if (startCharFontVal !== `${charFont.family}::${charFont.style}`) break;
+      }
+      fontHashTree[`${startIdx}_${i}`] = startCharFontVal;
+    }
     await figma.loadFontAsync(fallbackFont);
     node.fontName = fallbackFont;
-  }
-  try {
     node.characters = characters;
+    await Promise.all(
+      Object.keys(fontHashTree).map(async (range) => {
+        const [start, end] = range.split("_");
+        const [family, style] = fontHashTree[range].split("::");
+        const matchedFont = { family, style };
+        await figma.loadFontAsync(matchedFont);
+        return node.setRangeFontName(Number(start), Number(end), matchedFont);
+      })
+    );
     return true;
-  } catch (err) {
-    console.warn('Failed to set characters. Skipped.', err);
-    return false;
   }
-}
-
-async function setCharactersWithStrictMatchFont(node, characters, fallbackFont) {
-  const fontHashTree = {};
-  for (let i = 1; i < node.characters.length; i++) {
-    const startIdx = i - 1;
-    const startCharFont = node.getRangeFontName(startIdx, i);
-    const startCharFontVal = `${startCharFont.family}::${startCharFont.style}`;
-    while (i < node.characters.length) {
-      i++;
-      const charFont = node.getRangeFontName(i - 1, i);
-      if (startCharFontVal !== `${charFont.family}::${charFont.style}`) break;
+  function getDelimiterPos(str, delimiter, startIdx = 0, endIdx = str.length) {
+    const indices = [];
+    let temp = startIdx;
+    for (let i = startIdx; i < endIdx; i++) {
+      if (str[i] === delimiter && i + startIdx !== endIdx && temp !== i + startIdx) {
+        indices.push([temp, i + startIdx]);
+        temp = i + startIdx + 1;
+      }
     }
-    fontHashTree[`${startIdx}_${i}`] = startCharFontVal;
+    temp !== endIdx && indices.push([temp, endIdx]);
+    return indices.filter(Boolean);
   }
-  await figma.loadFontAsync(fallbackFont);
-  node.fontName = fallbackFont;
-  node.characters = characters;
-  await Promise.all(
-    Object.keys(fontHashTree).map(async (range) => {
-      const [start, end] = range.split('_');
-      const [family, style] = fontHashTree[range].split('::');
-      const matchedFont = { family, style };
-      await figma.loadFontAsync(matchedFont);
-      return node.setRangeFontName(Number(start), Number(end), matchedFont);
-    })
-  );
-  return true;
-}
-
-function getDelimiterPos(str, delimiter, startIdx = 0, endIdx = str.length) {
-  const indices = [];
-  let temp = startIdx;
-  for (let i = startIdx; i < endIdx; i++) {
-    if (str[i] === delimiter && i + startIdx !== endIdx && temp !== i + startIdx) {
-      indices.push([temp, i + startIdx]);
-      temp = i + startIdx + 1;
+  function buildLinearOrder(node) {
+    const fontTree = [];
+    const newLinesPos = getDelimiterPos(node.characters, "\n");
+    newLinesPos.forEach(([newLinesRangeStart, newLinesRangeEnd]) => {
+      const newLinesRangeFont = node.getRangeFontName(newLinesRangeStart, newLinesRangeEnd);
+      if (newLinesRangeFont === figma.mixed) {
+        const spacesPos = getDelimiterPos(node.characters, " ", newLinesRangeStart, newLinesRangeEnd);
+        spacesPos.forEach(([spacesRangeStart, spacesRangeEnd]) => {
+          const spacesRangeFont = node.getRangeFontName(spacesRangeStart, spacesRangeEnd);
+          if (spacesRangeFont === figma.mixed) {
+            const f = node.getRangeFontName(spacesRangeStart, spacesRangeStart[0]);
+            fontTree.push({ start: spacesRangeStart, delimiter: " ", family: f.family, style: f.style });
+          } else {
+            fontTree.push({ start: spacesRangeStart, delimiter: " ", family: spacesRangeFont.family, style: spacesRangeFont.style });
+          }
+        });
+      } else {
+        fontTree.push({ start: newLinesRangeStart, delimiter: "\n", family: newLinesRangeFont.family, style: newLinesRangeFont.style });
+      }
+    });
+    return fontTree.sort((a, b) => +a.start - +b.start).map(({ family, style, delimiter }) => ({ family, style, delimiter }));
+  }
+  async function setCharactersWithSmartMatchFont(node, characters, fallbackFont) {
+    const rangeTree = buildLinearOrder(node);
+    const fontsToLoad = uniqBy(rangeTree, ({ family, style }) => `${family}::${style}`).map(({ family, style }) => ({ family, style }));
+    await Promise.all(fontsToLoad.concat([fallbackFont]).map(function(f) {
+      return figma.loadFontAsync(f);
+    }));
+    node.fontName = fallbackFont;
+    node.characters = characters;
+    let prevPos = 0;
+    rangeTree.forEach(({ family, style, delimiter }) => {
+      if (prevPos < node.characters.length) {
+        const delimiterPos = node.characters.indexOf(delimiter, prevPos);
+        const endPos = delimiterPos > prevPos ? delimiterPos : node.characters.length;
+        node.setRangeFontName(prevPos, endPos, { family, style });
+        prevPos = endPos + 1;
+      }
+    });
+    return true;
+  }
+  figma.showUI(__html__, { width: 320, height: 420 });
+  (async () => {
+    const lastChannel = await figma.clientStorage.getAsync("lastChannel");
+    const lastUrl = await figma.clientStorage.getAsync("lastUrl");
+    figma.ui.postMessage({ type: "init", lastChannel: lastChannel || "", lastUrl: lastUrl || "ws://localhost:3055" });
+  })();
+  figma.ui.onmessage = async (msg) => {
+    if (msg.type === "notify") {
+      figma.notify(msg.message);
+      return;
+    }
+    if (msg.type === "persist-channel") {
+      await figma.clientStorage.setAsync("lastChannel", msg.channel);
+      await figma.clientStorage.setAsync("lastUrl", msg.url);
+      return;
+    }
+    if (msg.type === "execute-command") {
+      let result;
+      try {
+        result = await handleCommand(msg.command, msg.params);
+        figma.ui.postMessage({ type: "command-result", id: msg.id, result });
+      } catch (err) {
+        figma.ui.postMessage({ type: "command-error", id: msg.id, error: err.message || String(err) });
+      }
+    }
+  };
+  async function handleCommand(command, params) {
+    switch (command) {
+      // ── Vector creation (primary) ──
+      case "create_vector_from_svg":
+        return createVectorFromSvg(params);
+      case "create_path":
+        return createPath(params);
+      case "create_polyline":
+        return createPolyline(params);
+      // ── Primitives ──
+      case "create_frame":
+        return createFrame(params);
+      case "create_rectangle":
+        return createRectangle(params);
+      case "create_ellipse":
+        return createEllipse(params);
+      case "create_text":
+        return createText(params);
+      // ── Gradient ──
+      case "set_gradient_fill":
+        return setGradientFill(params);
+      // ── Node manipulation ──
+      case "set_fill_color":
+        return setFillColor(params);
+      case "set_stroke_color":
+        return setStrokeColor(params);
+      case "set_corner_radius":
+        return setCornerRadius(params);
+      case "move_node":
+        return moveNode(params);
+      case "resize_node":
+        return resizeNode(params);
+      case "delete_node":
+        return deleteNode(params);
+      case "clone_node":
+        return cloneNode(params);
+      case "set_opacity":
+        return setOpacity(params);
+      case "group_nodes":
+        return groupNodes(params);
+      case "ungroup_nodes":
+        return ungroupNodes(params);
+      // ── Batch ──
+      case "create_batch":
+        return createBatch(params);
+      // ── Document / selection ──
+      case "get_document_info":
+        return getDocumentInfo();
+      case "get_selection":
+        return getSelection();
+      case "get_node_info":
+        return getNodeInfo(params);
+      case "set_focus":
+        return setFocus(params);
+      case "get_page_list":
+        return getPageList();
+      case "switch_page":
+        return switchPage(params);
+      // ── Styles ──
+      case "get_styles":
+        return getStyles();
+      case "apply_style":
+        return applyStyle(params);
+      case "get_components":
+        return getComponents();
+      // ── Export ──
+      case "export_node_as_svg":
+        return exportNodeAsSvg(params);
+      case "export_node_as_png":
+        return exportNodeAsPng(params);
+      // ── Health ──
+      case "health_check":
+        return healthCheck();
+      default:
+        throw new Error(`Unknown command: ${command}`);
     }
   }
-  temp !== endIdx && indices.push([temp, endIdx]);
-  return indices.filter(Boolean);
-}
-
-function buildLinearOrder(node) {
-  const fontTree = [];
-  const newLinesPos = getDelimiterPos(node.characters, '\n');
-  newLinesPos.forEach(([newLinesRangeStart, newLinesRangeEnd]) => {
-    const newLinesRangeFont = node.getRangeFontName(newLinesRangeStart, newLinesRangeEnd);
-    if (newLinesRangeFont === figma.mixed) {
-      const spacesPos = getDelimiterPos(node.characters, ' ', newLinesRangeStart, newLinesRangeEnd);
-      spacesPos.forEach(([spacesRangeStart, spacesRangeEnd]) => {
-        const spacesRangeFont = node.getRangeFontName(spacesRangeStart, spacesRangeEnd);
-        if (spacesRangeFont === figma.mixed) {
-          const f = node.getRangeFontName(spacesRangeStart, spacesRangeStart[0]);
-          fontTree.push({ start: spacesRangeStart, delimiter: ' ', family: f.family, style: f.style });
-        } else {
-          fontTree.push({ start: spacesRangeStart, delimiter: ' ', family: spacesRangeFont.family, style: spacesRangeFont.style });
-        }
-      });
+  function nodeInfo(node) {
+    return { id: node.id, name: node.name, type: node.type };
+  }
+  function resolveParent(parentId) {
+    if (!parentId) return figma.currentPage;
+    const parent = figma.getNodeById(parentId);
+    if (!parent || !("appendChild" in parent)) throw new Error(`Parent node ${parentId} not found or cannot contain children`);
+    return parent;
+  }
+  function applyPosition(node, x, y) {
+    node.x = x != null ? x : 0;
+    node.y = y != null ? y : 0;
+  }
+  function selectAndFocus(nodes) {
+    figma.currentPage.selection = nodes;
+    figma.viewport.scrollAndZoomIntoView(nodes);
+  }
+  function sanitizeSvg(svg) {
+    return svg.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "").replace(/<animate[^>]*\/>/gi, "").replace(/<animate[^>]*>[\s\S]*?<\/animate>/gi, "").replace(/<animateTransform[^>]*\/>/gi, "").replace(/<animateTransform[^>]*>[\s\S]*?<\/animateTransform>/gi, "").replace(/<defs[\s\S]*?<\/defs>/gi, "").replace(/fill="url\([^)]*\)"/gi, 'fill="none"').replace(/stroke="url\([^)]*\)"/gi, 'stroke="none"').replace(/fill:url\([^)]*\)/gi, "fill:none").replace(/stroke:url\([^)]*\)/gi, "stroke:none");
+  }
+  function rgbaToFigma(r, g, b, a = 1) {
+    return { r: r / 255, g: g / 255, b: b / 255, a };
+  }
+  async function createVectorFromSvg(params) {
+    const { svg, x, y, name, parentId } = params;
+    if (!svg) throw new Error("svg parameter is required");
+    const clean = sanitizeSvg(svg);
+    const node = figma.createNodeFromSvg(clean);
+    node.name = name || "Vector";
+    applyPosition(node, x, y);
+    resolveParent(parentId).appendChild(node);
+    selectAndFocus([node]);
+    return nodeInfo(node);
+  }
+  async function createPath(params) {
+    const { d, x, y, name, parentId, fillColor, strokeColor, strokeWeight } = params;
+    if (!d) throw new Error("d parameter is required");
+    const w = 100, h = 100;
+    const fill = fillColor ? `fill="rgb(${fillColor.r},${fillColor.g},${fillColor.b})"` : 'fill="none"';
+    const stroke = strokeColor ? `stroke="rgb(${strokeColor.r},${strokeColor.g},${strokeColor.b})" stroke-width="${strokeWeight || 1}"` : "";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><path d="${d}" ${fill} ${stroke}/></svg>`;
+    return createVectorFromSvg({ svg, x, y, name: name || "Path", parentId });
+  }
+  async function createPolyline(params) {
+    const { points, x, y, name, parentId, strokeColor, strokeWeight = 1, closed = false } = params;
+    if (!points || !Array.isArray(points) || points.length < 2) throw new Error("points must be an array of at least 2 [x,y] pairs");
+    const pts = points.map(([px, py]) => `${px},${py}`).join(" ");
+    const tag = closed ? "polygon" : "polyline";
+    const sc = strokeColor ? `rgb(${strokeColor.r},${strokeColor.g},${strokeColor.b})` : "#000000";
+    const fill = closed ? strokeColor ? "none" : "none" : "none";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><${tag} points="${pts}" fill="${fill}" stroke="${sc}" stroke-width="${strokeWeight}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    return createVectorFromSvg({ svg, x, y, name: name || "Polyline", parentId });
+  }
+  async function createFrame(params) {
+    const { x, y, width = 100, height = 100, name, parentId, fillColor } = params;
+    const node = figma.createFrame();
+    node.name = name || "Frame";
+    node.resize(width, height);
+    applyPosition(node, x, y);
+    if (fillColor) node.fills = [{ type: "SOLID", color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: fillColor.a != null ? fillColor.a : 1 }];
+    resolveParent(parentId).appendChild(node);
+    selectAndFocus([node]);
+    return nodeInfo(node);
+  }
+  async function createRectangle(params) {
+    const { x, y, width = 100, height = 100, name, parentId, fillColor } = params;
+    const node = figma.createRectangle();
+    node.name = name || "Rectangle";
+    node.resize(width, height);
+    applyPosition(node, x, y);
+    if (fillColor) node.fills = [{ type: "SOLID", color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: fillColor.a != null ? fillColor.a : 1 }];
+    resolveParent(parentId).appendChild(node);
+    selectAndFocus([node]);
+    return nodeInfo(node);
+  }
+  async function createEllipse(params) {
+    const { x, y, width = 100, height = 100, name, parentId, fillColor } = params;
+    const node = figma.createEllipse();
+    node.name = name || "Ellipse";
+    node.resize(width, height);
+    applyPosition(node, x, y);
+    if (fillColor) node.fills = [{ type: "SOLID", color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: fillColor.a != null ? fillColor.a : 1 }];
+    resolveParent(parentId).appendChild(node);
+    selectAndFocus([node]);
+    return nodeInfo(node);
+  }
+  async function createText(params) {
+    const { x, y, text = "", name, parentId, fontSize = 16, fillColor, fontFamily = "Inter", fontStyle = "Regular" } = params;
+    const node = figma.createText();
+    node.name = name || "Text";
+    await figma.loadFontAsync({ family: fontFamily, style: fontStyle });
+    await setCharacters(node, text);
+    node.fontSize = fontSize;
+    applyPosition(node, x, y);
+    if (fillColor) node.fills = [{ type: "SOLID", color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: fillColor.a != null ? fillColor.a : 1 }];
+    resolveParent(parentId).appendChild(node);
+    selectAndFocus([node]);
+    return nodeInfo(node);
+  }
+  async function setGradientFill(params) {
+    var nodeId = params.nodeId;
+    var type = params.type || "LINEAR";
+    var stops = params.stops;
+    var angle = params.angle != null ? params.angle : 0;
+    if (!stops || !Array.isArray(stops) || stops.length < 2) {
+      throw new Error("stops must be an array of at least 2 {color, position} objects");
+    }
+    var node = figma.getNodeById(nodeId);
+    if (!node) throw new Error("Node " + nodeId + " not found");
+    if (!("fills" in node)) throw new Error("Node " + nodeId + " does not support fills");
+    var gradientStops = stops.map(function(s) {
+      var c = s.color;
+      return {
+        position: s.position,
+        color: { r: c.r / 255, g: c.g / 255, b: c.b / 255, a: c.a != null ? c.a : 1 }
+      };
+    });
+    var paint;
+    if (type === "RADIAL") {
+      paint = {
+        type: "GRADIENT_RADIAL",
+        gradientTransform: [[0.5, 0, 0.5], [0, 0.5, 0.5]],
+        gradientStops
+      };
     } else {
-      fontTree.push({ start: newLinesRangeStart, delimiter: '\n', family: newLinesRangeFont.family, style: newLinesRangeFont.style });
+      var rad = (angle - 90) * Math.PI / 180;
+      var cos = Math.cos(rad);
+      var sin = Math.sin(rad);
+      var tx = 0.5 - 0.5 * cos + 0.5 * sin;
+      var ty = 0.5 - 0.5 * sin - 0.5 * cos;
+      paint = {
+        type: "GRADIENT_LINEAR",
+        gradientTransform: [
+          [cos, -sin, tx],
+          [sin, cos, ty]
+        ],
+        gradientStops
+      };
     }
-  });
-  return fontTree.sort((a, b) => +a.start - +b.start).map(({ family, style, delimiter }) => ({ family, style, delimiter }));
-}
-
-async function setCharactersWithSmartMatchFont(node, characters, fallbackFont) {
-  const rangeTree = buildLinearOrder(node);
-  const fontsToLoad = uniqBy(rangeTree, ({ family, style }) => `${family}::${style}`).map(({ family, style }) => ({ family, style }));
-  await Promise.all(fontsToLoad.concat([fallbackFont]).map(function(f) { return figma.loadFontAsync(f); }));
-  node.fontName = fallbackFont;
-  node.characters = characters;
-  let prevPos = 0;
-  rangeTree.forEach(({ family, style, delimiter }) => {
-    if (prevPos < node.characters.length) {
-      const delimiterPos = node.characters.indexOf(delimiter, prevPos);
-      const endPos = delimiterPos > prevPos ? delimiterPos : node.characters.length;
-      node.setRangeFontName(prevPos, endPos, { family, style });
-      prevPos = endPos + 1;
+    node.fills = [paint];
+    return nodeInfo(node);
+  }
+  async function setFillColor(params) {
+    const { nodeId, r, g, b, a = 1 } = params;
+    const node = figma.getNodeById(nodeId);
+    if (!node) throw new Error(`Node ${nodeId} not found`);
+    if (!("fills" in node)) throw new Error(`Node ${nodeId} does not support fills`);
+    node.fills = [{ type: "SOLID", color: rgbaToFigma(r, g, b), opacity: a }];
+    return nodeInfo(node);
+  }
+  async function setStrokeColor(params) {
+    const { nodeId, r, g, b, a = 1, weight } = params;
+    const node = figma.getNodeById(nodeId);
+    if (!node) throw new Error(`Node ${nodeId} not found`);
+    if (!("strokes" in node)) throw new Error(`Node ${nodeId} does not support strokes`);
+    node.strokes = [{ type: "SOLID", color: rgbaToFigma(r, g, b), opacity: a }];
+    if (weight != null && "strokeWeight" in node) node.strokeWeight = weight;
+    return nodeInfo(node);
+  }
+  async function setCornerRadius(params) {
+    const { nodeId, radius } = params;
+    const node = figma.getNodeById(nodeId);
+    if (!node) throw new Error(`Node ${nodeId} not found`);
+    if (!("cornerRadius" in node)) throw new Error(`Node ${nodeId} does not support corner radius`);
+    node.cornerRadius = radius;
+    return nodeInfo(node);
+  }
+  async function moveNode(params) {
+    const { nodeId, x, y } = params;
+    const node = figma.getNodeById(nodeId);
+    if (!node) throw new Error(`Node ${nodeId} not found`);
+    if (!("x" in node)) throw new Error(`Node ${nodeId} cannot be moved`);
+    node.x = x;
+    node.y = y;
+    return nodeInfo(node);
+  }
+  async function resizeNode(params) {
+    const { nodeId, width, height } = params;
+    const node = figma.getNodeById(nodeId);
+    if (!node) throw new Error(`Node ${nodeId} not found`);
+    if (!("resize" in node)) throw new Error(`Node ${nodeId} cannot be resized`);
+    node.resize(width, height);
+    return nodeInfo(node);
+  }
+  async function deleteNode(params) {
+    const { nodeId } = params;
+    const node = figma.getNodeById(nodeId);
+    if (!node) throw new Error(`Node ${nodeId} not found`);
+    node.remove();
+    return { deleted: nodeId };
+  }
+  async function cloneNode(params) {
+    const { nodeId, x, y, parentId } = params;
+    const node = figma.getNodeById(nodeId);
+    if (!node) throw new Error(`Node ${nodeId} not found`);
+    if (!("clone" in node)) throw new Error(`Node ${nodeId} cannot be cloned`);
+    const clone = node.clone();
+    if (x != null) clone.x = x;
+    if (y != null) clone.y = y;
+    resolveParent(parentId).appendChild(clone);
+    selectAndFocus([clone]);
+    return nodeInfo(clone);
+  }
+  async function setOpacity(params) {
+    const { nodeId, opacity } = params;
+    const node = figma.getNodeById(nodeId);
+    if (!node) throw new Error(`Node ${nodeId} not found`);
+    if (!("opacity" in node)) throw new Error(`Node ${nodeId} does not support opacity`);
+    node.opacity = Math.max(0, Math.min(1, opacity));
+    return nodeInfo(node);
+  }
+  async function groupNodes(params) {
+    const { nodeIds, name, parentId } = params;
+    if (!nodeIds || !Array.isArray(nodeIds) || nodeIds.length < 1) throw new Error("nodeIds must be a non-empty array");
+    const nodes = nodeIds.map((id) => {
+      const n = figma.getNodeById(id);
+      if (!n) throw new Error(`Node ${id} not found`);
+      return n;
+    });
+    const parent = resolveParent(parentId);
+    const group = figma.group(nodes, parent);
+    group.name = name || "Group";
+    selectAndFocus([group]);
+    return nodeInfo(group);
+  }
+  async function ungroupNodes(params) {
+    const { nodeId } = params;
+    const node = figma.getNodeById(nodeId);
+    if (!node) throw new Error(`Node ${nodeId} not found`);
+    if (node.type !== "GROUP") throw new Error(`Node ${nodeId} is not a group`);
+    const ungrouped = figma.ungroup(node);
+    const results = Array.isArray(ungrouped) ? ungrouped : [ungrouped];
+    selectAndFocus(results);
+    return { ungrouped: results.map(nodeInfo) };
+  }
+  async function createBatch(params) {
+    const { commands } = params;
+    if (!commands || !Array.isArray(commands)) throw new Error("commands must be an array");
+    const results = [];
+    for (const cmd of commands) {
+      try {
+        const result = await handleCommand(cmd.command, cmd.params);
+        results.push({ command: cmd.command, success: true, result });
+      } catch (err) {
+        results.push({ command: cmd.command, success: false, error: err.message || String(err) });
+      }
     }
-  });
-  return true;
-}
-
-// ─── End inlined setCharacters ────────────────────────────────────────────────
-
-figma.showUI(__html__, { width: 320, height: 420 });
-
-// Restore persisted settings on open
-(async () => {
-  const lastChannel = await figma.clientStorage.getAsync('lastChannel');
-  const lastUrl = await figma.clientStorage.getAsync('lastUrl');
-  figma.ui.postMessage({ type: 'init', lastChannel: lastChannel || '', lastUrl: lastUrl || 'ws://localhost:3055' });
+    return { results };
+  }
+  async function getDocumentInfo() {
+    await figma.currentPage.loadAsync();
+    const page = figma.currentPage;
+    return {
+      name: figma.root.name,
+      currentPage: { id: page.id, name: page.name, childCount: page.children.length },
+      pages: figma.root.children.map((p) => ({ id: p.id, name: p.name })),
+      children: page.children.map(nodeInfo)
+    };
+  }
+  async function getSelection() {
+    return {
+      selectionCount: figma.currentPage.selection.length,
+      selection: figma.currentPage.selection.map(function(n) {
+        return Object.assign({}, nodeInfo(n), {
+          x: "x" in n ? n.x : void 0,
+          y: "y" in n ? n.y : void 0,
+          width: "width" in n ? n.width : void 0,
+          height: "height" in n ? n.height : void 0
+        });
+      })
+    };
+  }
+  async function getNodeInfo(params) {
+    const nodeId = params.nodeId;
+    const node = figma.getNodeById(nodeId);
+    if (!node) throw new Error("Node " + nodeId + " not found");
+    return Object.assign({}, nodeInfo(node), {
+      x: "x" in node ? node.x : void 0,
+      y: "y" in node ? node.y : void 0,
+      width: "width" in node ? node.width : void 0,
+      height: "height" in node ? node.height : void 0,
+      opacity: "opacity" in node ? node.opacity : void 0,
+      visible: "visible" in node ? node.visible : void 0,
+      children: "children" in node ? node.children.map(nodeInfo) : void 0
+    });
+  }
+  async function setFocus(params) {
+    const { nodeId } = params;
+    const node = figma.getNodeById(nodeId);
+    if (!node) throw new Error(`Node ${nodeId} not found`);
+    figma.currentPage.selection = [node];
+    figma.viewport.scrollAndZoomIntoView([node]);
+    return nodeInfo(node);
+  }
+  async function getPageList() {
+    return {
+      currentPageId: figma.currentPage.id,
+      pages: figma.root.children.map((p) => ({ id: p.id, name: p.name }))
+    };
+  }
+  async function switchPage(params) {
+    const { pageId, pageName } = params;
+    let page;
+    if (pageId) {
+      page = figma.root.children.find((p) => p.id === pageId);
+    } else if (pageName) {
+      page = figma.root.children.find((p) => p.name === pageName);
+    }
+    if (!page) throw new Error(`Page not found: ${pageId || pageName}`);
+    figma.currentPage = page;
+    await figma.currentPage.loadAsync();
+    return { id: page.id, name: page.name };
+  }
+  async function getStyles() {
+    const paintStyles = figma.getLocalPaintStyles().map((s) => ({
+      id: s.id,
+      name: s.name,
+      type: "PAINT",
+      paints: s.paints
+    }));
+    const textStyles = figma.getLocalTextStyles().map((s) => ({
+      id: s.id,
+      name: s.name,
+      type: "TEXT",
+      fontSize: s.fontSize,
+      fontName: s.fontName
+    }));
+    return { paintStyles, textStyles };
+  }
+  async function applyStyle(params) {
+    const { nodeId, styleId, styleType } = params;
+    const node = figma.getNodeById(nodeId);
+    if (!node) throw new Error(`Node ${nodeId} not found`);
+    const style = figma.getStyleById(styleId);
+    if (!style) throw new Error(`Style ${styleId} not found`);
+    if (styleType === "fill" || style.type === "PAINT") {
+      if (!("fillStyleId" in node)) throw new Error(`Node does not support fill styles`);
+      node.fillStyleId = styleId;
+    } else if (styleType === "text" || style.type === "TEXT") {
+      if (!("textStyleId" in node)) throw new Error(`Node does not support text styles`);
+      node.textStyleId = styleId;
+    }
+    return nodeInfo(node);
+  }
+  async function getComponents() {
+    var components = figma.root.findAllWithCriteria({ types: ["COMPONENT"] });
+    return {
+      components: components.map(function(c) {
+        return Object.assign({}, nodeInfo(c), { description: c.description || "" });
+      })
+    };
+  }
+  async function exportNodeAsSvg(params) {
+    const { nodeId } = params;
+    const node = figma.getNodeById(nodeId);
+    if (!node) throw new Error(`Node ${nodeId} not found`);
+    if (!("exportAsync" in node)) throw new Error(`Node ${nodeId} cannot be exported`);
+    const bytes = await node.exportAsync({ format: "SVG" });
+    const svg = new TextDecoder().decode(bytes);
+    return { svg, nodeId };
+  }
+  async function exportNodeAsPng(params) {
+    var nodeId = params.nodeId;
+    var scale = params.scale != null ? params.scale : 2;
+    var node = figma.getNodeById(nodeId);
+    if (!node) throw new Error("Node " + nodeId + " not found");
+    if (!("exportAsync" in node)) throw new Error("Node " + nodeId + " cannot be exported");
+    var bytes = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } });
+    var result = "";
+    var chunkSize = 8192;
+    for (var i = 0; i < bytes.length; i += chunkSize) {
+      result += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+    }
+    var base64 = btoa(result);
+    return { base64, nodeId, scale };
+  }
+  async function healthCheck() {
+    return {
+      status: "ok",
+      plugin: "Figma Vector MCP",
+      version: "0.1.0",
+      currentPage: { id: figma.currentPage.id, name: figma.currentPage.name },
+      timestamp: Date.now()
+    };
+  }
 })();
-
-// Messages from ui.html
-figma.ui.onmessage = async (msg) => {
-  if (msg.type === 'notify') {
-    figma.notify(msg.message);
-    return;
-  }
-
-  if (msg.type === 'persist-channel') {
-    await figma.clientStorage.setAsync('lastChannel', msg.channel);
-    await figma.clientStorage.setAsync('lastUrl', msg.url);
-    return;
-  }
-
-  if (msg.type === 'execute-command') {
-    let result;
-    try {
-      result = await handleCommand(msg.command, msg.params);
-      figma.ui.postMessage({ type: 'command-result', id: msg.id, result });
-    } catch (err) {
-      figma.ui.postMessage({ type: 'command-error', id: msg.id, error: err.message || String(err) });
-    }
-  }
-};
-
-// ─── Command dispatcher ───────────────────────────────────────────────────────
-
-async function handleCommand(command, params) {
-  switch (command) {
-
-    // ── Vector creation (primary) ──
-    case 'create_vector_from_svg':  return createVectorFromSvg(params);
-    case 'create_path':             return createPath(params);
-    case 'create_polyline':         return createPolyline(params);
-
-    // ── Primitives ──
-    case 'create_frame':            return createFrame(params);
-    case 'create_rectangle':        return createRectangle(params);
-    case 'create_ellipse':          return createEllipse(params);
-    case 'create_text':             return createText(params);
-
-    // ── Node manipulation ──
-    case 'set_fill_color':          return setFillColor(params);
-    case 'set_stroke_color':        return setStrokeColor(params);
-    case 'set_corner_radius':       return setCornerRadius(params);
-    case 'move_node':               return moveNode(params);
-    case 'resize_node':             return resizeNode(params);
-    case 'delete_node':             return deleteNode(params);
-    case 'clone_node':              return cloneNode(params);
-    case 'set_opacity':             return setOpacity(params);
-    case 'group_nodes':             return groupNodes(params);
-    case 'ungroup_nodes':           return ungroupNodes(params);
-
-    // ── Batch ──
-    case 'create_batch':            return createBatch(params);
-
-    // ── Document / selection ──
-    case 'get_document_info':       return getDocumentInfo();
-    case 'get_selection':           return getSelection();
-    case 'get_node_info':           return getNodeInfo(params);
-    case 'set_focus':               return setFocus(params);
-    case 'get_page_list':           return getPageList();
-    case 'switch_page':             return switchPage(params);
-
-    // ── Styles ──
-    case 'get_styles':              return getStyles();
-    case 'apply_style':             return applyStyle(params);
-    case 'get_components':          return getComponents();
-
-    // ── Export ──
-    case 'export_node_as_svg':      return exportNodeAsSvg(params);
-    case 'export_node_as_png':      return exportNodeAsPng(params);
-
-    // ── Health ──
-    case 'health_check':            return healthCheck();
-
-    default:
-      throw new Error(`Unknown command: ${command}`);
-  }
-}
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function nodeInfo(node) {
-  return { id: node.id, name: node.name, type: node.type };
-}
-
-function resolveParent(parentId) {
-  if (!parentId) return figma.currentPage;
-  const parent = figma.getNodeById(parentId);
-  if (!parent || !('appendChild' in parent)) throw new Error(`Parent node ${parentId} not found or cannot contain children`);
-  return parent;
-}
-
-function applyPosition(node, x, y) {
-  node.x = (x != null) ? x : 0;
-  node.y = (y != null) ? y : 0;
-}
-
-function selectAndFocus(nodes) {
-  figma.currentPage.selection = nodes;
-  figma.viewport.scrollAndZoomIntoView(nodes);
-}
-
-/** Strip SVG tags Figma cannot handle before passing to createNodeFromSvg */
-function sanitizeSvg(svg) {
-  // Strip elements that cause figma.createNodeFromSvg() to hang or error.
-  // Gradients, filters, masks, and patterns are not supported — strip the
-  // entire <defs> block, then replace any url(#...) references with safe fallbacks.
-  return svg
-    // Unsupported structural elements
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
-    // Animations
-    .replace(/<animate[^>]*\/>/gi, '')
-    .replace(/<animate[^>]*>[\s\S]*?<\/animate>/gi, '')
-    .replace(/<animateTransform[^>]*\/>/gi, '')
-    .replace(/<animateTransform[^>]*>[\s\S]*?<\/animateTransform>/gi, '')
-    // Gradient / filter / mask / pattern definitions — these hang the parser
-    .replace(/<defs[\s\S]*?<\/defs>/gi, '')
-    // Replace url(#...) fill/stroke references left behind after defs removal
-    .replace(/fill="url\([^)]*\)"/gi, 'fill="none"')
-    .replace(/stroke="url\([^)]*\)"/gi, 'stroke="none"')
-    .replace(/fill:url\([^)]*\)/gi, 'fill:none')
-    .replace(/stroke:url\([^)]*\)/gi, 'stroke:none');
-}
-
-function rgbaToFigma(r, g, b, a = 1) {
-  return { r: r / 255, g: g / 255, b: b / 255, a };
-}
-
-// ─── Vector creation ─────────────────────────────────────────────────────────
-
-async function createVectorFromSvg(params) {
-  const { svg, x, y, name, parentId } = params;
-  if (!svg) throw new Error('svg parameter is required');
-  const clean = sanitizeSvg(svg);
-  const node = figma.createNodeFromSvg(clean);
-  node.name = name || 'Vector';
-  applyPosition(node, x, y);
-  resolveParent(parentId).appendChild(node);
-  selectAndFocus([node]);
-  return nodeInfo(node);
-}
-
-async function createPath(params) {
-  const { d, x, y, name, parentId, fillColor, strokeColor, strokeWeight } = params;
-  if (!d) throw new Error('d parameter is required');
-  const w = 100, h = 100;
-  const fill = fillColor
-    ? `fill="rgb(${fillColor.r},${fillColor.g},${fillColor.b})"`
-    : 'fill="none"';
-  const stroke = strokeColor
-    ? `stroke="rgb(${strokeColor.r},${strokeColor.g},${strokeColor.b})" stroke-width="${strokeWeight || 1}"`
-    : '';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><path d="${d}" ${fill} ${stroke}/></svg>`;
-  return createVectorFromSvg({ svg, x, y, name: name || 'Path', parentId });
-}
-
-async function createPolyline(params) {
-  const { points, x, y, name, parentId, strokeColor, strokeWeight = 1, closed = false } = params;
-  if (!points || !Array.isArray(points) || points.length < 2) throw new Error('points must be an array of at least 2 [x,y] pairs');
-  const pts = points.map(([px, py]) => `${px},${py}`).join(' ');
-  const tag = closed ? 'polygon' : 'polyline';
-  const sc = strokeColor ? `rgb(${strokeColor.r},${strokeColor.g},${strokeColor.b})` : '#000000';
-  const fill = closed ? (strokeColor ? 'none' : 'none') : 'none';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><${tag} points="${pts}" fill="${fill}" stroke="${sc}" stroke-width="${strokeWeight}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  return createVectorFromSvg({ svg, x, y, name: name || 'Polyline', parentId });
-}
-
-// ─── Primitives ──────────────────────────────────────────────────────────────
-
-async function createFrame(params) {
-  const { x, y, width = 100, height = 100, name, parentId, fillColor } = params;
-  const node = figma.createFrame();
-  node.name = name || 'Frame';
-  node.resize(width, height);
-  applyPosition(node, x, y);
-  if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: (fillColor.a != null) ? fillColor.a : 1 }];
-  resolveParent(parentId).appendChild(node);
-  selectAndFocus([node]);
-  return nodeInfo(node);
-}
-
-async function createRectangle(params) {
-  const { x, y, width = 100, height = 100, name, parentId, fillColor } = params;
-  const node = figma.createRectangle();
-  node.name = name || 'Rectangle';
-  node.resize(width, height);
-  applyPosition(node, x, y);
-  if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: (fillColor.a != null) ? fillColor.a : 1 }];
-  resolveParent(parentId).appendChild(node);
-  selectAndFocus([node]);
-  return nodeInfo(node);
-}
-
-async function createEllipse(params) {
-  const { x, y, width = 100, height = 100, name, parentId, fillColor } = params;
-  const node = figma.createEllipse();
-  node.name = name || 'Ellipse';
-  node.resize(width, height);
-  applyPosition(node, x, y);
-  if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: (fillColor.a != null) ? fillColor.a : 1 }];
-  resolveParent(parentId).appendChild(node);
-  selectAndFocus([node]);
-  return nodeInfo(node);
-}
-
-async function createText(params) {
-  const { x, y, text = '', name, parentId, fontSize = 16, fillColor, fontFamily = 'Inter', fontStyle = 'Regular' } = params;
-  const node = figma.createText();
-  node.name = name || 'Text';
-  await figma.loadFontAsync({ family: fontFamily, style: fontStyle });
-  await setCharacters(node, text);
-  node.fontSize = fontSize;
-  applyPosition(node, x, y);
-  if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: (fillColor.a != null) ? fillColor.a : 1 }];
-  resolveParent(parentId).appendChild(node);
-  selectAndFocus([node]);
-  return nodeInfo(node);
-}
-
-// ─── Node manipulation ───────────────────────────────────────────────────────
-
-async function setFillColor(params) {
-  const { nodeId, r, g, b, a = 1 } = params;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  if (!('fills' in node)) throw new Error(`Node ${nodeId} does not support fills`);
-  node.fills = [{ type: 'SOLID', color: rgbaToFigma(r, g, b), opacity: a }];
-  return nodeInfo(node);
-}
-
-async function setStrokeColor(params) {
-  const { nodeId, r, g, b, a = 1, weight } = params;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  if (!('strokes' in node)) throw new Error(`Node ${nodeId} does not support strokes`);
-  node.strokes = [{ type: 'SOLID', color: rgbaToFigma(r, g, b), opacity: a }];
-  if (weight != null && 'strokeWeight' in node) node.strokeWeight = weight;
-  return nodeInfo(node);
-}
-
-async function setCornerRadius(params) {
-  const { nodeId, radius } = params;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  if (!('cornerRadius' in node)) throw new Error(`Node ${nodeId} does not support corner radius`);
-  node.cornerRadius = radius;
-  return nodeInfo(node);
-}
-
-async function moveNode(params) {
-  const { nodeId, x, y } = params;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  if (!('x' in node)) throw new Error(`Node ${nodeId} cannot be moved`);
-  node.x = x;
-  node.y = y;
-  return nodeInfo(node);
-}
-
-async function resizeNode(params) {
-  const { nodeId, width, height } = params;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  if (!('resize' in node)) throw new Error(`Node ${nodeId} cannot be resized`);
-  node.resize(width, height);
-  return nodeInfo(node);
-}
-
-async function deleteNode(params) {
-  const { nodeId } = params;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  node.remove();
-  return { deleted: nodeId };
-}
-
-async function cloneNode(params) {
-  const { nodeId, x, y, parentId } = params;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  if (!('clone' in node)) throw new Error(`Node ${nodeId} cannot be cloned`);
-  const clone = node.clone();
-  if (x != null) clone.x = x;
-  if (y != null) clone.y = y;
-  resolveParent(parentId).appendChild(clone);
-  selectAndFocus([clone]);
-  return nodeInfo(clone);
-}
-
-async function setOpacity(params) {
-  const { nodeId, opacity } = params;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  if (!('opacity' in node)) throw new Error(`Node ${nodeId} does not support opacity`);
-  node.opacity = Math.max(0, Math.min(1, opacity));
-  return nodeInfo(node);
-}
-
-async function groupNodes(params) {
-  const { nodeIds, name, parentId } = params;
-  if (!nodeIds || !Array.isArray(nodeIds) || nodeIds.length < 1) throw new Error('nodeIds must be a non-empty array');
-  const nodes = nodeIds.map(id => {
-    const n = figma.getNodeById(id);
-    if (!n) throw new Error(`Node ${id} not found`);
-    return n;
-  });
-  const parent = resolveParent(parentId);
-  const group = figma.group(nodes, parent);
-  group.name = name || 'Group';
-  selectAndFocus([group]);
-  return nodeInfo(group);
-}
-
-async function ungroupNodes(params) {
-  const { nodeId } = params;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  if (node.type !== 'GROUP') throw new Error(`Node ${nodeId} is not a group`);
-  const ungrouped = figma.ungroup(node);
-  const results = Array.isArray(ungrouped) ? ungrouped : [ungrouped];
-  selectAndFocus(results);
-  return { ungrouped: results.map(nodeInfo) };
-}
-
-// ─── Batch ───────────────────────────────────────────────────────────────────
-
-async function createBatch(params) {
-  const { commands } = params;
-  if (!commands || !Array.isArray(commands)) throw new Error('commands must be an array');
-  const results = [];
-  for (const cmd of commands) {
-    try {
-      const result = await handleCommand(cmd.command, cmd.params);
-      results.push({ command: cmd.command, success: true, result });
-    } catch (err) {
-      results.push({ command: cmd.command, success: false, error: err.message || String(err) });
-    }
-  }
-  return { results };
-}
-
-// ─── Document / selection ────────────────────────────────────────────────────
-
-async function getDocumentInfo() {
-  await figma.currentPage.loadAsync();
-  const page = figma.currentPage;
-  return {
-    name: figma.root.name,
-    currentPage: { id: page.id, name: page.name, childCount: page.children.length },
-    pages: figma.root.children.map(p => ({ id: p.id, name: p.name })),
-    children: page.children.map(nodeInfo),
-  };
-}
-
-async function getSelection() {
-  return {
-    selectionCount: figma.currentPage.selection.length,
-    selection: figma.currentPage.selection.map(function(n) {
-      return Object.assign({}, nodeInfo(n), {
-        x: 'x' in n ? n.x : undefined,
-        y: 'y' in n ? n.y : undefined,
-        width: 'width' in n ? n.width : undefined,
-        height: 'height' in n ? n.height : undefined,
-      });
-    }),
-  };
-}
-
-async function getNodeInfo(params) {
-  const nodeId = params.nodeId;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error('Node ' + nodeId + ' not found');
-  return Object.assign({}, nodeInfo(node), {
-    x: 'x' in node ? node.x : undefined,
-    y: 'y' in node ? node.y : undefined,
-    width: 'width' in node ? node.width : undefined,
-    height: 'height' in node ? node.height : undefined,
-    opacity: 'opacity' in node ? node.opacity : undefined,
-    visible: 'visible' in node ? node.visible : undefined,
-    children: 'children' in node ? node.children.map(nodeInfo) : undefined,
-  });
-}
-
-async function setFocus(params) {
-  const { nodeId } = params;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  figma.currentPage.selection = [node];
-  figma.viewport.scrollAndZoomIntoView([node]);
-  return nodeInfo(node);
-}
-
-async function getPageList() {
-  return {
-    currentPageId: figma.currentPage.id,
-    pages: figma.root.children.map(p => ({ id: p.id, name: p.name })),
-  };
-}
-
-async function switchPage(params) {
-  const { pageId, pageName } = params;
-  let page;
-  if (pageId) {
-    page = figma.root.children.find(p => p.id === pageId);
-  } else if (pageName) {
-    page = figma.root.children.find(p => p.name === pageName);
-  }
-  if (!page) throw new Error(`Page not found: ${pageId || pageName}`);
-  figma.currentPage = page;
-  await figma.currentPage.loadAsync();
-  return { id: page.id, name: page.name };
-}
-
-// ─── Styles ──────────────────────────────────────────────────────────────────
-
-async function getStyles() {
-  const paintStyles = figma.getLocalPaintStyles().map(s => ({
-    id: s.id,
-    name: s.name,
-    type: 'PAINT',
-    paints: s.paints,
-  }));
-  const textStyles = figma.getLocalTextStyles().map(s => ({
-    id: s.id,
-    name: s.name,
-    type: 'TEXT',
-    fontSize: s.fontSize,
-    fontName: s.fontName,
-  }));
-  return { paintStyles, textStyles };
-}
-
-async function applyStyle(params) {
-  const { nodeId, styleId, styleType } = params;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  const style = figma.getStyleById(styleId);
-  if (!style) throw new Error(`Style ${styleId} not found`);
-  if (styleType === 'fill' || style.type === 'PAINT') {
-    if (!('fillStyleId' in node)) throw new Error(`Node does not support fill styles`);
-    node.fillStyleId = styleId;
-  } else if (styleType === 'text' || style.type === 'TEXT') {
-    if (!('textStyleId' in node)) throw new Error(`Node does not support text styles`);
-    node.textStyleId = styleId;
-  }
-  return nodeInfo(node);
-}
-
-async function getComponents() {
-  const components = figma.root.findAll(function(n) { return n.type === 'COMPONENT'; });
-  return {
-    components: components.map(function(c) {
-      return Object.assign({}, nodeInfo(c), { description: c.description || '' });
-    }),
-  };
-}
-
-// ─── Export ──────────────────────────────────────────────────────────────────
-
-async function exportNodeAsSvg(params) {
-  const { nodeId } = params;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  if (!('exportAsync' in node)) throw new Error(`Node ${nodeId} cannot be exported`);
-  const bytes = await node.exportAsync({ format: 'SVG' });
-  const svg = new TextDecoder().decode(bytes);
-  return { svg, nodeId };
-}
-
-async function exportNodeAsPng(params) {
-  const { nodeId, scale = 2 } = params;
-  const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  if (!('exportAsync' in node)) throw new Error(`Node ${nodeId} cannot be exported`);
-  const bytes = await node.exportAsync({ format: 'PNG', constraint: { type: 'SCALE', value: scale } });
-  const base64 = btoa(String.fromCharCode.apply(null, bytes));
-  return { base64, nodeId, scale };
-}
-
-// ─── Health ──────────────────────────────────────────────────────────────────
-
-async function healthCheck() {
-  return {
-    status: 'ok',
-    plugin: 'Figma Vector MCP',
-    version: '0.1.0',
-    currentPage: { id: figma.currentPage.id, name: figma.currentPage.name },
-    timestamp: Date.now(),
-  };
-}
