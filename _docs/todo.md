@@ -137,11 +137,15 @@
 
 ---
 
-## Phase 5 — Setup Script & Config
+## Phase 5 — Setup Script & Config ✅
 
-- [ ] `scripts/setup.sh` — detect Claude Code vs Cursor, write MCP config to correct location
-- [ ] Support `bunx figma-vector-mcp@latest` invocation (bin entry in package.json)
-- [ ] Test setup script on clean machine path
+- [x] `scripts/setup.sh` — detect Claude Code + Cursor, write MCP config to correct locations
+- [x] `--local` flag: points to local `dist/server.js` (for dev/testing before npm publish)
+- [x] `--launchd` flag: installs macOS launchd plist for socket relay auto-start on login
+- [x] `--uninstall` flag: removes config + plist cleanly
+- [x] Writes `FVMCP_CHANNEL` env var into config (channel name visible in settings)
+- [x] `bin.figma-vector-mcp` entry in package.json → supports `bunx figma-vector-mcp@latest`
+- [x] Smoke test: `./scripts/setup.sh --local` wrote correct config to ~/.claude/settings.json
 
 ---
 
