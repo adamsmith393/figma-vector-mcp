@@ -25,10 +25,11 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "uuid": "latest",
     "ws": "latest",
-    "zod": "3.22.4"
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/bun": "latest",
+    "@types/ws": "^8.18.1",
     "bun-types": "^1.2.5",
     "tsup": "^8.4.0",
     "typescript": "^5.0.0"

@@ -92,40 +92,36 @@
 
 ---
 
-## Phase 3 — MCP Server (server.ts)
+## Phase 3 — MCP Server (server.ts) ✅
 
-- [ ] Scaffold MCP server with `@modelcontextprotocol/sdk` stdio transport
-- [ ] WebSocket client connecting to `ws://localhost:3055`
-- [ ] Channel join on startup (channel name from env var or CLI arg)
-- [ ] Request/response correlation (UUID per call, timeout handling)
+- [x] McpServer + StdioServerTransport (MCP SDK 1.29.0)
+- [x] WebSocket client connecting to `ws://localhost:3055`
+- [x] Auto-join on connect: channel from `FVMCP_CHANNEL` env var or `--channel=` arg (default: `figma-vector-mcp`)
+- [x] UUID request/response correlation, configurable timeout via `FVMCP_TIMEOUT_MS`
+- [x] Reconnect with 2s backoff on disconnect
+- [x] All logging to stderr (stdout reserved for MCP protocol)
 
-**Tool definitions (Zod schemas + handlers)**
-- [ ] `create_vector_from_svg`
-- [ ] `create_path`
-- [ ] `create_polyline`
-- [ ] `create_frame`
-- [ ] `create_rectangle`
-- [ ] `create_ellipse`
-- [ ] `create_text`
-- [ ] `set_fill_color`
-- [ ] `set_stroke_color`
-- [ ] `set_corner_radius`
-- [ ] `move_node`
-- [ ] `resize_node`
-- [ ] `delete_node`
-- [ ] `clone_node`
-- [ ] `set_opacity`
-- [ ] `get_document_info`
-- [ ] `get_selection`
-- [ ] `get_node_info`
-- [ ] `set_focus`
-- [ ] `export_node_as_svg`
-- [ ] `export_node_as_png`
+**Tool definitions — all 26 tools with Zod schemas**
+- [x] `join_channel`, `health_check`
+- [x] `create_vector_from_svg`, `create_path`, `create_polyline`
+- [x] `create_frame`, `create_rectangle`, `create_ellipse`, `create_text`
+- [x] `set_fill_color`, `set_stroke_color`, `set_corner_radius`, `set_opacity`
+- [x] `move_node`, `resize_node`, `delete_node`, `clone_node`
+- [x] `group_nodes`, `ungroup_nodes`, `create_batch`
+- [x] `get_document_info`, `get_selection`, `get_node_info`, `set_focus`
+- [x] `get_page_list`, `switch_page`
+- [x] `get_styles`, `apply_style`, `get_components`
+- [x] `export_node_as_svg`, `export_node_as_png`
 
-**Error handling in server.ts**
-- [ ] Socket not connected → clean MCP error response (not crash)
-- [ ] Plugin timeout (no response in N ms) → structured timeout error
-- [ ] All tool handlers return structured errors per MCP spec
+**Error handling**
+- [x] Socket not connected → clean MCP error response (not crash)
+- [x] Timeout (configurable `FVMCP_TIMEOUT_MS`, default 10s) → structured error
+- [x] All handlers return `{ isError: true }` on failure per MCP spec
+
+**Build notes**
+- [x] `dts: false` in tsup.config (server binary, not a library — no `.d.ts` needed)
+- [x] Added `zod@4.4.3` (SDK 1.29.0 requires ≥3.25), `@types/ws`
+- [x] Smoke test: server starts, connects, auto-joins channel `figma-vector-mcp`
 
 ---
 

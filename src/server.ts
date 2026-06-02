@@ -1,2 +1,560 @@
-// MCP server entry point — Phase 3 build
-export {};
+#!/usr/bin/env node
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import WebSocket from "ws";
+import { v4 as uuidv4 } from "uuid";
+
+// ─── Config ───────────────────────────────────────────────────────────────────
+
+const WS_PORT = parseInt(process.env.FVMCP_PORT || "3055", 10);
+const WS_URL = `ws://localhost:${WS_PORT}`;
+const TIMEOUT_MS = parseInt(process.env.FVMCP_TIMEOUT_MS || "10000", 10);
+
+const args = process.argv.slice(2);
+const channelArg = args.find(a => a.startsWith("--channel="))?.split("=")[1];
+const CHANNEL = channelArg || process.env.FVMCP_CHANNEL || "figma-vector-mcp";
+
+// ─── Logger (stderr only — stdout is reserved for MCP protocol) ───────────────
+
+const log = {
+  info:  (m: string) => process.stderr.write(`[INFO]  ${m}\n`),
+  warn:  (m: string) => process.stderr.write(`[WARN]  ${m}\n`),
+  error: (m: string) => process.stderr.write(`[ERROR] ${m}\n`),
+};
+
+// ─── WebSocket state ──────────────────────────────────────────────────────────
+
+let ws: WebSocket | null = null;
+let currentChannel: string | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+interface PendingRequest {
+  resolve: (value: unknown) => void;
+  reject: (reason: unknown) => void;
+  timeout: ReturnType<typeof setTimeout>;
+}
+const pendingRequests = new Map<string, PendingRequest>();
+
+// ─── WebSocket connection ─────────────────────────────────────────────────────
+
+function connectToFigma() {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+
+  log.info(`Connecting to socket relay at ${WS_URL}…`);
+  ws = new WebSocket(WS_URL);
+
+  ws.on("open", () => {
+    log.info("Connected to socket relay");
+    currentChannel = null;
+    joinChannel(CHANNEL).catch(e => log.warn(`Auto-join failed: ${e}`));
+  });
+
+  ws.on("message", (data: Buffer) => {
+    try {
+      const json = JSON.parse(data.toString());
+      const msg = json.message;
+      if (!msg) return;
+
+      if (msg.id && pendingRequests.has(msg.id)) {
+        const req = pendingRequests.get(msg.id)!;
+        clearTimeout(req.timeout);
+        pendingRequests.delete(msg.id);
+        if (msg.error) req.reject(new Error(msg.error));
+        else req.resolve(msg.result);
+      }
+    } catch (e) {
+      log.error(`Message parse error: ${e}`);
+    }
+  });
+
+  ws.on("error", (e) => log.error(`WebSocket error: ${e}`));
+
+  ws.on("close", () => {
+    log.info("Disconnected from socket relay");
+    ws = null;
+    currentChannel = null;
+
+    // Reject all in-flight requests
+    for (const [id, req] of pendingRequests) {
+      clearTimeout(req.timeout);
+      req.reject(new Error("Connection closed"));
+      pendingRequests.delete(id);
+    }
+
+    // Reconnect with backoff
+    if (!reconnectTimer) {
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connectToFigma();
+      }, 2000);
+    }
+  });
+}
+
+// ─── Channel join ─────────────────────────────────────────────────────────────
+
+async function joinChannel(channel: string): Promise<void> {
+  if (!ws || ws.readyState !== WebSocket.OPEN) throw new Error("Not connected to socket relay");
+  await sendCommandToFigma("join", { channel });
+  currentChannel = channel;
+  log.info(`Joined channel: ${channel}`);
+}
+
+// ─── Command sender ───────────────────────────────────────────────────────────
+
+function sendCommandToFigma(command: string, params: Record<string, unknown> = {}): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      connectToFigma();
+      return reject(new Error("Not connected to Figma. Reconnecting…"));
+    }
+
+    const isJoin = command === "join";
+    if (!isJoin && !currentChannel) {
+      return reject(new Error("Not joined to a channel. Call join_channel first."));
+    }
+
+    const id = uuidv4();
+
+    const payload = isJoin
+      ? { id, type: "join", channel: (params as any).channel }
+      : { id, type: "message", channel: currentChannel, message: { id, command, params } };
+
+    const timeout = setTimeout(() => {
+      if (pendingRequests.has(id)) {
+        pendingRequests.delete(id);
+        reject(new Error(`Request timed out after ${TIMEOUT_MS}ms (command: ${command})`));
+      }
+    }, TIMEOUT_MS);
+
+    pendingRequests.set(id, { resolve, reject, timeout });
+    ws.send(JSON.stringify(payload));
+  });
+}
+
+// ─── MCP tool helper ──────────────────────────────────────────────────────────
+
+function ok(result: unknown) {
+  return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+}
+
+function err(label: string, e: unknown) {
+  const msg = e instanceof Error ? e.message : String(e);
+  log.error(`${label}: ${msg}`);
+  return { content: [{ type: "text" as const, text: `Error — ${label}: ${msg}` }], isError: true };
+}
+
+// ─── Shared Zod schemas ───────────────────────────────────────────────────────
+
+const Color = z.object({
+  r: z.number().min(0).max(255).describe("Red 0–255"),
+  g: z.number().min(0).max(255).describe("Green 0–255"),
+  b: z.number().min(0).max(255).describe("Blue 0–255"),
+  a: z.number().min(0).max(1).optional().describe("Alpha 0–1 (default 1)"),
+});
+
+const NodeId   = { nodeId: z.string().describe("Figma node ID") };
+const Position = { x: z.number().optional(), y: z.number().optional() };
+const Size     = { width: z.number().positive(), height: z.number().positive() };
+const Name     = { name: z.string().optional().describe("Layer name") };
+const ParentId = { parentId: z.string().optional().describe("Parent frame/group node ID") };
+
+// ─── MCP Server ───────────────────────────────────────────────────────────────
+
+const server = new McpServer({
+  name: "FigmaVectorMCP",
+  version: "0.1.0",
+});
+
+// ── Connection ──────────────────────────────────────────────────────────────
+
+server.tool(
+  "join_channel",
+  "Join a named channel on the Figma Vector MCP socket relay. Must be called before any drawing commands if the channel was not set via env/arg.",
+  { channel: z.string().describe("Channel name (must match the Figma plugin)") },
+  async ({ channel }) => {
+    try {
+      await joinChannel(channel);
+      return ok({ joined: channel });
+    } catch (e) { return err("join_channel", e); }
+  }
+);
+
+// ── Health ──────────────────────────────────────────────────────────────────
+
+server.tool(
+  "health_check",
+  "Ping the Figma plugin and confirm connectivity. Returns plugin version and current page.",
+  {},
+  async () => {
+    try {
+      return ok(await sendCommandToFigma("health_check"));
+    } catch (e) { return err("health_check", e); }
+  }
+);
+
+// ── Vector creation ─────────────────────────────────────────────────────────
+
+server.tool(
+  "create_vector_from_svg",
+  "Place a fully editable vector node on the Figma canvas from an SVG string. Supports any valid SVG including paths, polylines, polygons, circles, and groups. The created node is fully editable in Figma.",
+  {
+    svg: z.string().describe("Complete SVG string including <svg> wrapper"),
+    ...Position,
+    ...Name,
+    ...ParentId,
+  },
+  async ({ svg, x, y, name, parentId }) => {
+    try {
+      return ok(await sendCommandToFigma("create_vector_from_svg", { svg, x, y, name, parentId }));
+    } catch (e) { return err("create_vector_from_svg", e); }
+  }
+);
+
+server.tool(
+  "create_path",
+  "Create an editable vector from a single SVG path `d` attribute string. Shorthand for simple paths without a full SVG wrapper.",
+  {
+    d: z.string().describe("SVG path data string (the `d` attribute)"),
+    ...Position,
+    ...Name,
+    ...ParentId,
+    fillColor: Color.optional().describe("Fill color"),
+    strokeColor: Color.optional().describe("Stroke color"),
+    strokeWeight: z.number().positive().optional().describe("Stroke width in pixels"),
+  },
+  async (params) => {
+    try {
+      return ok(await sendCommandToFigma("create_path", params));
+    } catch (e) { return err("create_path", e); }
+  }
+);
+
+server.tool(
+  "create_polyline",
+  "Create an editable vector from an array of [x, y] point pairs. Use closed=true to produce a filled polygon.",
+  {
+    points: z.array(z.tuple([z.number(), z.number()])).min(2).describe("Array of [x, y] coordinate pairs"),
+    ...Position,
+    ...Name,
+    ...ParentId,
+    strokeColor: Color.optional(),
+    strokeWeight: z.number().positive().optional().default(1),
+    closed: z.boolean().optional().default(false).describe("Close the path into a polygon"),
+  },
+  async (params) => {
+    try {
+      return ok(await sendCommandToFigma("create_polyline", params));
+    } catch (e) { return err("create_polyline", e); }
+  }
+);
+
+// ── Primitives ──────────────────────────────────────────────────────────────
+
+server.tool(
+  "create_frame",
+  "Create a Figma frame (container) on the canvas.",
+  { ...Position, ...Size, ...Name, ...ParentId, fillColor: Color.optional() },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("create_frame", params)); }
+    catch (e) { return err("create_frame", e); }
+  }
+);
+
+server.tool(
+  "create_rectangle",
+  "Create a rectangle on the Figma canvas.",
+  { ...Position, ...Size, ...Name, ...ParentId, fillColor: Color.optional() },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("create_rectangle", params)); }
+    catch (e) { return err("create_rectangle", e); }
+  }
+);
+
+server.tool(
+  "create_ellipse",
+  "Create an ellipse (or circle) on the Figma canvas.",
+  { ...Position, ...Size, ...Name, ...ParentId, fillColor: Color.optional() },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("create_ellipse", params)); }
+    catch (e) { return err("create_ellipse", e); }
+  }
+);
+
+server.tool(
+  "create_text",
+  "Create a text node on the Figma canvas.",
+  {
+    text: z.string().describe("Text content"),
+    ...Position,
+    ...Name,
+    ...ParentId,
+    fontSize: z.number().positive().optional().default(16),
+    fontFamily: z.string().optional().default("Inter"),
+    fontStyle: z.string().optional().default("Regular"),
+    fillColor: Color.optional(),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("create_text", params)); }
+    catch (e) { return err("create_text", e); }
+  }
+);
+
+// ── Node manipulation ───────────────────────────────────────────────────────
+
+server.tool(
+  "set_fill_color",
+  "Set the fill color of a Figma node.",
+  { ...NodeId, r: z.number().min(0).max(255), g: z.number().min(0).max(255), b: z.number().min(0).max(255), a: z.number().min(0).max(1).optional().default(1) },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_fill_color", params)); }
+    catch (e) { return err("set_fill_color", e); }
+  }
+);
+
+server.tool(
+  "set_stroke_color",
+  "Set the stroke color (and optional weight) of a Figma node.",
+  { ...NodeId, r: z.number().min(0).max(255), g: z.number().min(0).max(255), b: z.number().min(0).max(255), a: z.number().min(0).max(1).optional().default(1), weight: z.number().positive().optional() },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_stroke_color", params)); }
+    catch (e) { return err("set_stroke_color", e); }
+  }
+);
+
+server.tool(
+  "set_corner_radius",
+  "Set the corner radius of a rectangle or frame.",
+  { ...NodeId, radius: z.number().min(0) },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_corner_radius", params)); }
+    catch (e) { return err("set_corner_radius", e); }
+  }
+);
+
+server.tool(
+  "set_opacity",
+  "Set the opacity of a Figma node (0 = invisible, 1 = fully opaque).",
+  { ...NodeId, opacity: z.number().min(0).max(1) },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_opacity", params)); }
+    catch (e) { return err("set_opacity", e); }
+  }
+);
+
+server.tool(
+  "move_node",
+  "Move a Figma node to a new position on the canvas.",
+  { ...NodeId, x: z.number(), y: z.number() },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("move_node", params)); }
+    catch (e) { return err("move_node", e); }
+  }
+);
+
+server.tool(
+  "resize_node",
+  "Resize a Figma node to the given width and height.",
+  { ...NodeId, width: z.number().positive(), height: z.number().positive() },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("resize_node", params)); }
+    catch (e) { return err("resize_node", e); }
+  }
+);
+
+server.tool(
+  "delete_node",
+  "Delete a node from the Figma canvas.",
+  { ...NodeId },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("delete_node", params)); }
+    catch (e) { return err("delete_node", e); }
+  }
+);
+
+server.tool(
+  "clone_node",
+  "Duplicate a Figma node, optionally repositioning the clone.",
+  { ...NodeId, x: z.number().optional(), y: z.number().optional(), ...ParentId },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("clone_node", params)); }
+    catch (e) { return err("clone_node", e); }
+  }
+);
+
+server.tool(
+  "group_nodes",
+  "Group multiple Figma nodes into a group layer.",
+  { nodeIds: z.array(z.string()).min(1).describe("Array of node IDs to group"), ...Name, ...ParentId },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("group_nodes", params)); }
+    catch (e) { return err("group_nodes", e); }
+  }
+);
+
+server.tool(
+  "ungroup_nodes",
+  "Ungroup a group node, returning its children to the parent.",
+  { ...NodeId },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("ungroup_nodes", params)); }
+    catch (e) { return err("ungroup_nodes", e); }
+  }
+);
+
+// ── Batch ───────────────────────────────────────────────────────────────────
+
+server.tool(
+  "create_batch",
+  "Execute multiple commands in a single round-trip. Commands run sequentially. Each result includes success/error status. Use this for complex compositions (e.g. place an SVG, add a label, group them) to avoid multiple round-trips.",
+  {
+    commands: z.array(
+      z.object({
+        command: z.string().describe("Command name (same as any other tool)"),
+        params: z.record(z.unknown()).describe("Command parameters"),
+      })
+    ).min(1).describe("Ordered list of commands to execute"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("create_batch", params)); }
+    catch (e) { return err("create_batch", e); }
+  }
+);
+
+// ── Document / selection ────────────────────────────────────────────────────
+
+server.tool(
+  "get_document_info",
+  "Get information about the current Figma document: name, current page, all pages, and top-level nodes.",
+  {},
+  async () => {
+    try { return ok(await sendCommandToFigma("get_document_info")); }
+    catch (e) { return err("get_document_info", e); }
+  }
+);
+
+server.tool(
+  "get_selection",
+  "Get the currently selected nodes in Figma, including position and size.",
+  {},
+  async () => {
+    try { return ok(await sendCommandToFigma("get_selection")); }
+    catch (e) { return err("get_selection", e); }
+  }
+);
+
+server.tool(
+  "get_node_info",
+  "Get detailed information about a specific node by ID: type, position, size, opacity, children.",
+  { ...NodeId },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("get_node_info", params)); }
+    catch (e) { return err("get_node_info", e); }
+  }
+);
+
+server.tool(
+  "set_focus",
+  "Scroll the Figma viewport to focus on a node and select it.",
+  { ...NodeId },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_focus", params)); }
+    catch (e) { return err("set_focus", e); }
+  }
+);
+
+server.tool(
+  "get_page_list",
+  "List all pages in the current Figma document.",
+  {},
+  async () => {
+    try { return ok(await sendCommandToFigma("get_page_list")); }
+    catch (e) { return err("get_page_list", e); }
+  }
+);
+
+server.tool(
+  "switch_page",
+  "Switch to a different page in the Figma document by ID or name.",
+  {
+    pageId: z.string().optional().describe("Page ID"),
+    pageName: z.string().optional().describe("Page name (used if pageId not provided)"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("switch_page", params)); }
+    catch (e) { return err("switch_page", e); }
+  }
+);
+
+// ── Styles ──────────────────────────────────────────────────────────────────
+
+server.tool(
+  "get_styles",
+  "Get all local paint styles and text styles defined in the Figma document. Use these IDs with apply_style to keep output on-brand.",
+  {},
+  async () => {
+    try { return ok(await sendCommandToFigma("get_styles")); }
+    catch (e) { return err("get_styles", e); }
+  }
+);
+
+server.tool(
+  "apply_style",
+  "Apply a named document style (paint or text) to a node by style ID.",
+  {
+    ...NodeId,
+    styleId: z.string().describe("Style ID from get_styles"),
+    styleType: z.enum(["fill", "text"]).optional().describe("Hint for style type (auto-detected if omitted)"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("apply_style", params)); }
+    catch (e) { return err("apply_style", e); }
+  }
+);
+
+server.tool(
+  "get_components",
+  "List all local components in the Figma document.",
+  {},
+  async () => {
+    try { return ok(await sendCommandToFigma("get_components")); }
+    catch (e) { return err("get_components", e); }
+  }
+);
+
+// ── Export ──────────────────────────────────────────────────────────────────
+
+server.tool(
+  "export_node_as_svg",
+  "Export a Figma node as an SVG string. Useful for round-tripping: create a vector, modify it in Figma, export back.",
+  { ...NodeId },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("export_node_as_svg", params)); }
+    catch (e) { return err("export_node_as_svg", e); }
+  }
+);
+
+server.tool(
+  "export_node_as_png",
+  "Export a Figma node as a base64-encoded PNG at the specified pixel scale.",
+  { ...NodeId, scale: z.number().positive().optional().default(2).describe("Pixel scale (1 = 1x, 2 = 2x, etc.)") },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("export_node_as_png", params)); }
+    catch (e) { return err("export_node_as_png", e); }
+  }
+);
+
+// ─── Start ────────────────────────────────────────────────────────────────────
+
+async function main() {
+  connectToFigma();
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  log.info("Figma Vector MCP server running on stdio");
+}
+
+main().catch(e => {
+  log.error(`Fatal: ${e}`);
+  process.exit(1);
+});
