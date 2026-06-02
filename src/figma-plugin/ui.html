@@ -35,8 +35,9 @@
       flex-shrink: 0;
       transition: background 0.3s;
     }
-    h1 .dot.connected { background: #4ade80; }
-    h1 .dot.error     { background: #f87171; }
+    h1 .dot.connected  { background: #4ade80; }
+    h1 .dot.processing { background: #facc15; }
+    h1 .dot.error      { background: #f87171; }
 
     label {
       display: block;
@@ -181,6 +182,7 @@
   var reconnectDelay = 1000;
   var pendingRequests = new Map();
   var TIMEOUT_MS = 10000;
+  var inFlightCount = 0; // tracks commands currently being processed
 
   // ── Views ────────────────────────────────────────────────────────────────
   function showView(name) {
@@ -191,6 +193,27 @@
   function setDot(state) {
     var dot = document.getElementById('statusDot');
     dot.className = 'dot' + (state ? ' ' + state : '');
+  }
+
+  function setStatusText(text, type) {
+    var el = document.getElementById('statusText');
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'status-text' + (type ? ' ' + type : '');
+  }
+
+  function markProcessingStart() {
+    inFlightCount++;
+    setDot('processing');
+    setStatusText('Processing…', 'warning');
+  }
+
+  function markProcessingEnd() {
+    inFlightCount = Math.max(0, inFlightCount - 1);
+    if (inFlightCount === 0) {
+      setDot('connected');
+      setStatusText('Listening for commands.', 'ok');
+    }
   }
 
   // ── Log ──────────────────────────────────────────────────────────────────
@@ -224,6 +247,7 @@
       if (pendingOk) {
         clearTimeout(pendingOk.timeout);
         pendingRequests.delete(msg.id);
+        markProcessingEnd();
         sendWsResponse(msg.id, msg.result, null);
         log('✓ ' + (msg.command || '') + ' → node ' + (msg.result && msg.result.id ? msg.result.id : msg.id.slice(0, 8)), 'ok');
       }
@@ -235,6 +259,7 @@
       if (pendingErr) {
         clearTimeout(pendingErr.timeout);
         pendingRequests.delete(msg.id);
+        markProcessingEnd();
         sendWsResponse(msg.id, null, msg.error);
       }
       log('✗ ' + msg.error, 'error');
@@ -283,6 +308,7 @@
         sendWsResponse(req.id, null, 'Connection lost');
       });
       pendingRequests.clear();
+      inFlightCount = 0;
 
       if (channel) {
         log('Connection lost — reconnecting in ' + (reconnectDelay / 1000) + 's…', 'error');
@@ -349,10 +375,12 @@
     var params = message.params;
     if (!id || !command) return;
     log('→ ' + command);
+    markProcessingStart();
 
     var timeoutHandle = setTimeout(function() {
       if (pendingRequests.has(id)) {
         pendingRequests.delete(id);
+        markProcessingEnd();
         // Send error response WITHOUT closing the WebSocket
         sendWsResponse(id, null, 'Timeout after ' + TIMEOUT_MS + 'ms (' + command + ')');
         log('✗ timeout: ' + command, 'error');
