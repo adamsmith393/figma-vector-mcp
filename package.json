@@ -1,0 +1,36 @@
+{
+  "name": "figma-vector-mcp",
+  "version": "0.1.0",
+  "description": "MCP server + Figma plugin for AI-driven vector creation on the Figma canvas",
+  "module": "dist/server.js",
+  "main": "dist/server.js",
+  "bin": {
+    "figma-vector-mcp": "dist/server.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "src/figma-plugin"
+  ],
+  "type": "module",
+  "scripts": {
+    "start": "bun run dist/server.js",
+    "socket": "bun run src/socket.ts",
+    "setup": "./scripts/setup.sh",
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "pub:release": "bun run build && npm publish"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.13.1",
+    "uuid": "latest",
+    "ws": "latest",
+    "zod": "3.22.4"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "bun-types": "^1.2.5",
+    "tsup": "^8.4.0",
+    "typescript": "^5.0.0"
+  }
+}
