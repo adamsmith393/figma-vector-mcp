@@ -125,15 +125,47 @@
 
 ---
 
-## Phase 4 — Integration Test (round-trip)
+## Phase 4 — Integration Test (round-trip) ✅
 
-- [ ] Start socket server: `bun run src/socket.ts`
-- [ ] Open Figma, load plugin in dev mode, connect + join channel
-- [ ] From MCP client (Claude Code or direct): call `create_vector_from_svg` with a real SVG
-- [ ] Confirm node appears on canvas, is editable (paths live, not rasterized)
-- [ ] Confirm returned node ID is valid
-- [ ] Test `export_node_as_svg` round-trip on the created node
-- [ ] Test with WM Art Director test case: Time on Task icon (polyline, 3 points, amber on near-black)
+- [x] Start socket server
+- [x] Open Figma, load plugin in dev mode, connect + join channel `figma-vector-mcp`
+- [x] `create_vector_from_svg` confirmed working — 7 Time on Task icon variants placed
+- [x] Nodes are fully editable (paths live, not rasterized)
+- [x] Node IDs returned correctly, named layers land in Figma panel
+- [x] `health_check` used as connection probe — works reliably
+- [x] Placement control (x/y offsets) precise — grid layout without visual inspection
+- [ ] `export_node_as_svg` round-trip — not yet tested (next session)
+
+**Bugs found and fixed during testing (by WM Art Director Agent):**
+- [x] INC-001: ES module `import` in code.js — inlined setCharacters
+- [x] INC-002: `??` nullish coalescing not supported in Figma sandbox — replaced with ternary
+- [x] INC-003: `localStorage` SecurityError kills script before handlers wired — guarded with try/catch
+- [x] Spread operators (`...`) not supported in Figma sandbox — replaced with Object.assign / Array.from / .apply
+
+**Sandbox compatibility rules discovered (document in README):**
+- ❌ `import`/`export`, `??`, `?.`, object spread, array spread
+- ✅ `async`/`await`, template literals, arrow functions, destructuring, `const`/`let`
+- ❌ `localStorage` (SecurityError in sandboxed iframe) — use `figma.clientStorage` instead
+
+---
+
+## Sprint 2 — Post-Launch Fixes (from FVMCP-USAGE-001)
+
+### P0 — Blockers
+- [ ] **Gradient stripping in `sanitizeSvg()`** — `<defs>/<linearGradient>/<radialGradient>/<pattern>/<filter>/<mask>` cause `figma.createNodeFromSvg()` to hang until timeout, dropping the WebSocket connection. Strip them proactively and replace `fill="url(#...)"` with `fill="none"`.
+- [ ] **Decouple command timeout from connection teardown** — a timed-out command should return a structured error; it must NOT disconnect the WebSocket. Investigate `ws.onclose` trigger path in `ui.html`.
+
+### P1 — High value
+- [ ] **`set_gradient_fill` tool** — expose Figma `GradientPaint` API. Params: `nodeId`, `type` (LINEAR/RADIAL), `stops` array `{color, position}`, `angle`. Add to both `code.js` and `server.ts`.
+- [ ] **Build step for `code.js`** — add `esbuild` targeting `--target=es2017` to catch sandbox incompatibilities at build time, not at Figma runtime. Update `build:plugin` script and `pub:release`.
+
+### P2 — Polish
+- [ ] **Processing indicator in plugin UI** — when command received, set dot to amber + status "Processing…". Clear on resolution.
+- [ ] **Better log output** — show `✓ create_vector_from_svg → node 7:12` instead of `✓ a1b2c3d4…`
+- [ ] **Test and document `export_node_as_svg`** — close the read-write loop
+
+### Sandbox compatibility
+- [ ] **Add sandbox compatibility section to README** — what works/doesn't in Figma plugin JS engine
 
 ---
 

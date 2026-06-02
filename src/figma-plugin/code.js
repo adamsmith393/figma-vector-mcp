@@ -260,11 +260,25 @@ function selectAndFocus(nodes) {
 
 /** Strip SVG tags Figma cannot handle before passing to createNodeFromSvg */
 function sanitizeSvg(svg) {
+  // Strip elements that cause figma.createNodeFromSvg() to hang or error.
+  // Gradients, filters, masks, and patterns are not supported — strip the
+  // entire <defs> block, then replace any url(#...) references with safe fallbacks.
   return svg
+    // Unsupported structural elements
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
-    .replace(/<animate[\s\S]*?\/>/gi, '')
-    .replace(/<animateTransform[\s\S]*?\/>/gi, '');
+    // Animations
+    .replace(/<animate[^>]*\/>/gi, '')
+    .replace(/<animate[^>]*>[\s\S]*?<\/animate>/gi, '')
+    .replace(/<animateTransform[^>]*\/>/gi, '')
+    .replace(/<animateTransform[^>]*>[\s\S]*?<\/animateTransform>/gi, '')
+    // Gradient / filter / mask / pattern definitions — these hang the parser
+    .replace(/<defs[\s\S]*?<\/defs>/gi, '')
+    // Replace url(#...) fill/stroke references left behind after defs removal
+    .replace(/fill="url\([^)]*\)"/gi, 'fill="none"')
+    .replace(/stroke="url\([^)]*\)"/gi, 'stroke="none"')
+    .replace(/fill:url\([^)]*\)/gi, 'fill:none')
+    .replace(/stroke:url\([^)]*\)/gi, 'stroke:none');
 }
 
 function rgbaToFigma(r, g, b, a = 1) {
