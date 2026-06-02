@@ -149,7 +149,7 @@
 
 ---
 
-## Sprint 2 — Post-Launch Fixes (from FVMCP-USAGE-001)
+## Sprint 2 — Post-Launch Fixes (from FVMCP-USAGE-001 + DevOps Review 2026-06-02)
 
 ### P0 — Blockers ✅
 - [x] **Gradient stripping in `sanitizeSvg()`** — strips `<defs>`, gradients, filters, masks, patterns and `url(#...)` refs before passing to `figma.createNodeFromSvg()`
@@ -157,14 +157,21 @@
 - [x] **Fixed optional chaining in `ws.onmessage`** — `data.message?.command` → `data.message && data.message.command` (Figma sandbox compat)
 - [x] **Better log output** — success now logs `✓ create_vector_from_svg → node 7:12` instead of truncated UUID
 
+### P0 — Bugs Found in DevOps Review (fix before next session)
+- [ ] **`joinChannel` always times out** (`src/server.ts`) — join is relay-level, never gets a response; generates spurious `[WARN] Auto-join failed: Request timed out` every connect. Fix: send `ws.send()` directly, skip `pendingRequests` for join. (F-001)
+- [ ] **`btoa` PNG export crashes on large nodes** (`code.js:635`) — `String.fromCharCode.apply(null, bytes)` exceeds JS call stack for large frames. Fix: chunked btoa in 8192-byte increments. (F-002)
+
 ### P1 — High value
 - [ ] **`set_gradient_fill` tool** — expose Figma `GradientPaint` API. Params: `nodeId`, `type` (LINEAR/RADIAL), `stops` array `{color, position}`, `angle`. Add to both `code.js` and `server.ts`.
-- [ ] **Build step for `code.js`** — add `esbuild` targeting `--target=es2017` to catch sandbox incompatibilities at build time, not at Figma runtime. Update `build:plugin` script and `pub:release`.
+- [ ] **Fix esbuild `build:plugin` output** — script outputs `code.bundle.js` but `manifest.json` points to `code.js`; build step is disconnected. Rename source to `code.src.js`, output to `code.js`, update manifest. Add `esbuild` to devDeps. (F-003)
+- [ ] **Pin `uuid` and `ws` deps** — currently `"latest"`; pin to `^10.0.0` and `^8.18.0`. (F-004)
+- [ ] **Replace `getComponents` full scan** — use `figma.root.findAllWithCriteria({ types: ['COMPONENT'] })` instead of `findAll()`. (F-005)
 
 ### P2 — Polish
 - [ ] **Processing indicator in plugin UI** — when command received, set dot to amber + status "Processing…". Clear on resolution.
-- [ ] **Better log output** — show `✓ create_vector_from_svg → node 7:12` instead of `✓ a1b2c3d4…`
 - [ ] **Test and document `export_node_as_svg`** — close the read-write loop
+- [ ] **Add `.env.example`** — document `FVMCP_PORT`, `FVMCP_TIMEOUT_MS`, `FVMCP_CHANNEL`. (F-006)
+- [ ] **Add `version` to `manifest.json`** — single source of truth for plugin version; surface in `health_check`. (F-008)
 
 ### Sandbox compatibility
 - [ ] **Add sandbox compatibility section to README** — what works/doesn't in Figma plugin JS engine
@@ -241,4 +248,4 @@
 
 ---
 
-*Last updated: 2026-06-02*
+*Last updated: 2026-06-02 — DevOps formal review complete (6.5/10). See `dev-ops/reviews/WM-Figma-Vecor-MCP/` for full findings.*
