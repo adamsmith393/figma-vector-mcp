@@ -173,27 +173,30 @@
 
 <script>
   // ── State ────────────────────────────────────────────────────────────────
-  let ws = null;
-  let channel = null;
-  const pendingRequests = new Map(); // id → { resolve, reject, timeout }
-  let TIMEOUT_MS = 10000;
-  try { TIMEOUT_MS = parseInt(localStorage.getItem('fvmcp_timeout') || '10000', 10); } catch (e) {}
+  var ws = null;
+  var channel = null;
+  var lastUrl = 'ws://localhost:3055';
+  var intentionalDisconnect = false;
+  var reconnectTimer = null;
+  var reconnectDelay = 1000;
+  var pendingRequests = new Map();
+  var TIMEOUT_MS = 10000;
 
   // ── Views ────────────────────────────────────────────────────────────────
   function showView(name) {
-    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.querySelectorAll('.view').forEach(function(v) { v.classList.remove('active'); });
     document.getElementById('view' + name).classList.add('active');
   }
 
   function setDot(state) {
-    const dot = document.getElementById('statusDot');
+    var dot = document.getElementById('statusDot');
     dot.className = 'dot' + (state ? ' ' + state : '');
   }
 
   // ── Log ──────────────────────────────────────────────────────────────────
-  function log(msg, type = '') {
-    const el = document.getElementById('log');
-    const line = document.createElement('div');
+  function log(msg, type) {
+    var el = document.getElementById('log');
+    var line = document.createElement('div');
     line.style.color = type === 'error' ? '#f87171' : type === 'ok' ? '#4ade80' : '#666';
     line.textContent = msg;
     el.appendChild(line);
@@ -201,86 +204,129 @@
   }
 
   // ── Init: receive persisted values from code.js ──────────────────────────
-  window.onmessage = (event) => {
-    const msg = event.data.pluginMessage;
+  window.onmessage = function(event) {
+    var msg = event.data.pluginMessage;
     if (!msg) return;
 
     if (msg.type === 'init') {
-      if (msg.lastUrl) document.getElementById('inputUrl').value = msg.lastUrl;
-      if (msg.lastChannel) document.getElementById('inputChannel').value = msg.lastChannel;
+      if (msg.lastUrl) {
+        lastUrl = msg.lastUrl;
+        document.getElementById('inputUrl').value = msg.lastUrl;
+      }
+      if (msg.lastChannel) {
+        document.getElementById('inputChannel').value = msg.lastChannel;
+      }
       return;
     }
 
     if (msg.type === 'command-result') {
-      const pending = pendingRequests.get(msg.id);
-      if (pending) {
-        clearTimeout(pending.timeout);
+      var pendingOk = pendingRequests.get(msg.id);
+      if (pendingOk) {
+        clearTimeout(pendingOk.timeout);
         pendingRequests.delete(msg.id);
         sendWsResponse(msg.id, msg.result, null);
+        log('✓ ' + (msg.command || '') + ' → node ' + (msg.result && msg.result.id ? msg.result.id : msg.id.slice(0, 8)), 'ok');
       }
-      log(`✓ ${msg.id.slice(0, 8)}…`);
       return;
     }
 
     if (msg.type === 'command-error') {
-      const pending = pendingRequests.get(msg.id);
-      if (pending) {
-        clearTimeout(pending.timeout);
+      var pendingErr = pendingRequests.get(msg.id);
+      if (pendingErr) {
+        clearTimeout(pendingErr.timeout);
         pendingRequests.delete(msg.id);
         sendWsResponse(msg.id, null, msg.error);
       }
-      log(`✗ ${msg.error}`, 'error');
+      log('✗ ' + msg.error, 'error');
       return;
     }
   };
 
   // ── WebSocket ────────────────────────────────────────────────────────────
   function connect() {
-    const url = document.getElementById('inputUrl').value.trim() || 'ws://localhost:3055';
+    var url = document.getElementById('inputUrl').value.trim() || 'ws://localhost:3055';
+    lastUrl = url;
+    intentionalDisconnect = false;
+    openSocket(url);
+  }
+
+  function openSocket(url) {
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     ws = new WebSocket(url);
 
-    ws.onopen = () => {
+    ws.onopen = function() {
+      reconnectDelay = 1000; // reset backoff
       setDot('connected');
-      showView('Connected');
+      // Auto-rejoin last channel if we had one
+      if (channel) {
+        ws.send(JSON.stringify({ type: 'join', channel: channel }));
+        log('Reconnected — rejoined channel: ' + channel, 'ok');
+        showView('Joined');
+      } else {
+        showView('Connected');
+      }
     };
 
-    ws.onclose = () => {
+    ws.onclose = function() {
       ws = null;
-      channel = null;
       setDot('error');
-      showView('Disconnected');
+
+      if (intentionalDisconnect) {
+        channel = null;
+        showView('Disconnected');
+        return;
+      }
+
+      // Unexpected disconnect — reject pending requests and auto-reconnect
+      pendingRequests.forEach(function(req) {
+        clearTimeout(req.timeout);
+        sendWsResponse(req.id, null, 'Connection lost');
+      });
+      pendingRequests.clear();
+
+      if (channel) {
+        log('Connection lost — reconnecting in ' + (reconnectDelay / 1000) + 's…', 'error');
+        showView('Joined'); // stay in joined view — channel will rejoin on reconnect
+      } else {
+        showView('Disconnected');
+      }
+
+      reconnectTimer = setTimeout(function() {
+        reconnectTimer = null;
+        openSocket(lastUrl);
+      }, reconnectDelay);
+
+      reconnectDelay = Math.min(reconnectDelay * 2, 10000); // exponential backoff, max 10s
     };
 
-    ws.onerror = () => {
+    ws.onerror = function() {
       setDot('error');
     };
 
-    ws.onmessage = (event) => {
-      let data;
-      try { data = JSON.parse(event.data); } catch { return; }
-
-      if (data.type === 'broadcast' && data.message?.command) {
+    ws.onmessage = function(event) {
+      var data;
+      try { data = JSON.parse(event.data); } catch(e) { return; }
+      if (data.type === 'broadcast' && data.message && data.message.command) {
         handleIncomingCommand(data.message);
       }
     };
   }
 
   function joinChannel() {
-    const name = document.getElementById('inputChannel').value.trim();
+    var name = document.getElementById('inputChannel').value.trim();
     if (!name) { alert('Enter a channel name.'); return; }
     channel = name;
 
-    ws.send(JSON.stringify({ type: 'join', channel }));
+    ws.send(JSON.stringify({ type: 'join', channel: channel }));
     document.getElementById('channelBadge').textContent = channel;
     document.getElementById('log').innerHTML = '';
     log('Joined channel: ' + channel, 'ok');
     showView('Joined');
 
-    // Persist
     parent.postMessage({ pluginMessage: {
       type: 'persist-channel',
-      channel,
-      url: document.getElementById('inputUrl').value.trim() || 'ws://localhost:3055',
+      channel: channel,
+      url: lastUrl,
     }}, '*');
   }
 
@@ -290,29 +336,35 @@
   }
 
   function disconnect() {
+    intentionalDisconnect = true;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (ws) ws.close();
+    channel = null;
   }
 
-  // ── Incoming command from MCP server ─────────────────────────────────────
+  // ── Incoming command ──────────────────────────────────────────────────────
   function handleIncomingCommand(message) {
-    const { id, command, params } = message;
+    var id = message.id;
+    var command = message.command;
+    var params = message.params;
     if (!id || !command) return;
-    log(`→ ${command}`);
+    log('→ ' + command);
 
-    const timeoutHandle = setTimeout(() => {
+    var timeoutHandle = setTimeout(function() {
       if (pendingRequests.has(id)) {
         pendingRequests.delete(id);
-        sendWsResponse(id, null, `Timeout after ${TIMEOUT_MS}ms`);
-        log(`✗ timeout: ${command}`, 'error');
+        // Send error response WITHOUT closing the WebSocket
+        sendWsResponse(id, null, 'Timeout after ' + TIMEOUT_MS + 'ms (' + command + ')');
+        log('✗ timeout: ' + command, 'error');
       }
     }, TIMEOUT_MS);
 
-    pendingRequests.set(id, { timeout: timeoutHandle });
+    pendingRequests.set(id, { id: id, timeout: timeoutHandle });
 
     parent.postMessage({ pluginMessage: {
       type: 'execute-command',
-      id,
-      command,
+      id: id,
+      command: command,
       params: params || {},
     }}, '*');
   }
@@ -321,8 +373,8 @@
     if (!ws || ws.readyState !== WebSocket.OPEN || !channel) return;
     ws.send(JSON.stringify({
       type: 'message',
-      channel,
-      message: { id, result: error ? null : result, error: error || null },
+      channel: channel,
+      message: { id: id, result: error ? null : result, error: error || null },
     }));
   }
 
@@ -333,10 +385,10 @@
   document.getElementById('btnDisconnect1').onclick = disconnect;
   document.getElementById('btnDisconnect2').onclick = disconnect;
 
-  document.getElementById('inputUrl').addEventListener('keydown', e => {
+  document.getElementById('inputUrl').addEventListener('keydown', function(e) {
     if (e.key === 'Enter') connect();
   });
-  document.getElementById('inputChannel').addEventListener('keydown', e => {
+  document.getElementById('inputChannel').addEventListener('keydown', function(e) {
     if (e.key === 'Enter') joinChannel();
   });
 </script>

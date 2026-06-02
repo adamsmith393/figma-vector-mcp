@@ -151,9 +151,11 @@
 
 ## Sprint 2 — Post-Launch Fixes (from FVMCP-USAGE-001)
 
-### P0 — Blockers
-- [ ] **Gradient stripping in `sanitizeSvg()`** — `<defs>/<linearGradient>/<radialGradient>/<pattern>/<filter>/<mask>` cause `figma.createNodeFromSvg()` to hang until timeout, dropping the WebSocket connection. Strip them proactively and replace `fill="url(#...)"` with `fill="none"`.
-- [ ] **Decouple command timeout from connection teardown** — a timed-out command should return a structured error; it must NOT disconnect the WebSocket. Investigate `ws.onclose` trigger path in `ui.html`.
+### P0 — Blockers ✅
+- [x] **Gradient stripping in `sanitizeSvg()`** — strips `<defs>`, gradients, filters, masks, patterns and `url(#...)` refs before passing to `figma.createNodeFromSvg()`
+- [x] **Decouple command timeout from connection teardown** — timeout now sends structured error and continues; auto-reconnect with exponential backoff (1s→2s→4s→…→10s max) rejoins last channel automatically on unexpected disconnect; intentional disconnect (user clicks Disconnect) does not reconnect
+- [x] **Fixed optional chaining in `ws.onmessage`** — `data.message?.command` → `data.message && data.message.command` (Figma sandbox compat)
+- [x] **Better log output** — success now logs `✓ create_vector_from_svg → node 7:12` instead of truncated UUID
 
 ### P1 — High value
 - [ ] **`set_gradient_fill` tool** — expose Figma `GradientPaint` API. Params: `nodeId`, `type` (LINEAR/RADIAL), `stops` array `{color, position}`, `angle`. Add to both `code.js` and `server.ts`.
