@@ -11,13 +11,13 @@
 
 function uniqBy(arr, predicate) {
   const cb = typeof predicate === 'function' ? predicate : (o) => o[predicate];
-  return [
-    ...arr.reduce((map, item) => {
+  return Array.from(
+    arr.reduce(function(map, item) {
       const key = item === null || item === undefined ? item : cb(item);
       map.has(key) || map.set(key, item);
       return map;
-    }, new Map()).values(),
-  ];
+    }, new Map()).values()
+  );
 }
 
 async function setCharacters(node, characters, options) {
@@ -129,7 +129,7 @@ function buildLinearOrder(node) {
 async function setCharactersWithSmartMatchFont(node, characters, fallbackFont) {
   const rangeTree = buildLinearOrder(node);
   const fontsToLoad = uniqBy(rangeTree, ({ family, style }) => `${family}::${style}`).map(({ family, style }) => ({ family, style }));
-  await Promise.all([...fontsToLoad, fallbackFont].map(figma.loadFontAsync));
+  await Promise.all(fontsToLoad.concat([fallbackFont]).map(function(f) { return figma.loadFontAsync(f); }));
   node.fontName = fallbackFont;
   node.characters = characters;
   let prevPos = 0;
@@ -500,22 +500,22 @@ async function getDocumentInfo() {
 async function getSelection() {
   return {
     selectionCount: figma.currentPage.selection.length,
-    selection: figma.currentPage.selection.map(n => ({
-      ...nodeInfo(n),
-      x: 'x' in n ? n.x : undefined,
-      y: 'y' in n ? n.y : undefined,
-      width: 'width' in n ? n.width : undefined,
-      height: 'height' in n ? n.height : undefined,
-    })),
+    selection: figma.currentPage.selection.map(function(n) {
+      return Object.assign({}, nodeInfo(n), {
+        x: 'x' in n ? n.x : undefined,
+        y: 'y' in n ? n.y : undefined,
+        width: 'width' in n ? n.width : undefined,
+        height: 'height' in n ? n.height : undefined,
+      });
+    }),
   };
 }
 
 async function getNodeInfo(params) {
-  const { nodeId } = params;
+  const nodeId = params.nodeId;
   const node = figma.getNodeById(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  return {
-    ...nodeInfo(node),
+  if (!node) throw new Error('Node ' + nodeId + ' not found');
+  return Object.assign({}, nodeInfo(node), {
     x: 'x' in node ? node.x : undefined,
     y: 'y' in node ? node.y : undefined,
     width: 'width' in node ? node.width : undefined,
@@ -523,7 +523,7 @@ async function getNodeInfo(params) {
     opacity: 'opacity' in node ? node.opacity : undefined,
     visible: 'visible' in node ? node.visible : undefined,
     children: 'children' in node ? node.children.map(nodeInfo) : undefined,
-  };
+  });
 }
 
 async function setFocus(params) {
@@ -592,12 +592,11 @@ async function applyStyle(params) {
 }
 
 async function getComponents() {
-  const components = figma.root.findAll(n => n.type === 'COMPONENT');
+  const components = figma.root.findAll(function(n) { return n.type === 'COMPONENT'; });
   return {
-    components: components.map(c => ({
-      ...nodeInfo(c),
-      description: c.description || '',
-    })),
+    components: components.map(function(c) {
+      return Object.assign({}, nodeInfo(c), { description: c.description || '' });
+    }),
   };
 }
 
@@ -619,7 +618,7 @@ async function exportNodeAsPng(params) {
   if (!node) throw new Error(`Node ${nodeId} not found`);
   if (!('exportAsync' in node)) throw new Error(`Node ${nodeId} cannot be exported`);
   const bytes = await node.exportAsync({ format: 'PNG', constraint: { type: 'SCALE', value: scale } });
-  const base64 = btoa(String.fromCharCode(...bytes));
+  const base64 = btoa(String.fromCharCode.apply(null, bytes));
   return { base64, nodeId, scale };
 }
 
