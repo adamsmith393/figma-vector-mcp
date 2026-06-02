@@ -1,3 +1,343 @@
-<!-- Figma plugin UI — Phase 2 build -->
 <!DOCTYPE html>
-<html><body><p>Coming soon.</p></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Figma Vector MCP</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      background: #1a1a1a;
+      color: #e0e0e0;
+      padding: 20px;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    h1 {
+      font-size: 14px;
+      font-weight: 600;
+      color: #fff;
+      margin-bottom: 18px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    h1 .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #444;
+      flex-shrink: 0;
+      transition: background 0.3s;
+    }
+    h1 .dot.connected { background: #4ade80; }
+    h1 .dot.error     { background: #f87171; }
+
+    label {
+      display: block;
+      font-size: 11px;
+      font-weight: 500;
+      color: #999;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    input {
+      width: 100%;
+      background: #2a2a2a;
+      border: 1px solid #3a3a3a;
+      border-radius: 6px;
+      color: #e0e0e0;
+      font-size: 13px;
+      padding: 8px 10px;
+      outline: none;
+      transition: border-color 0.15s;
+      margin-bottom: 14px;
+    }
+    input:focus { border-color: #555; }
+
+    button {
+      width: 100%;
+      padding: 9px 14px;
+      border: none;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+    }
+    button.primary { background: #18a0fb; color: #fff; }
+    button.primary:hover { background: #0d8ee0; }
+    button.secondary { background: #2e2e2e; color: #ccc; margin-top: 10px; }
+    button.secondary:hover { background: #383838; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .section { margin-bottom: 16px; }
+
+    .status-bar {
+      margin-top: auto;
+      padding-top: 14px;
+      border-top: 1px solid #2a2a2a;
+    }
+
+    .status-text {
+      font-size: 11px;
+      color: #666;
+      line-height: 1.5;
+    }
+    .status-text.ok      { color: #4ade80; }
+    .status-text.warning { color: #facc15; }
+    .status-text.error   { color: #f87171; }
+
+    .channel-badge {
+      display: inline-block;
+      background: #1e3a2a;
+      color: #4ade80;
+      border-radius: 4px;
+      padding: 2px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .log {
+      flex: 1;
+      overflow-y: auto;
+      background: #111;
+      border-radius: 6px;
+      padding: 8px 10px;
+      margin-bottom: 14px;
+      font-family: "SF Mono", "Fira Code", monospace;
+      font-size: 11px;
+      color: #888;
+      line-height: 1.6;
+      max-height: 120px;
+    }
+
+    /* View switching */
+    .view { display: none; flex-direction: column; flex: 1; }
+    .view.active { display: flex; }
+  </style>
+</head>
+<body>
+
+<h1>
+  <span class="dot" id="statusDot"></span>
+  Figma Vector MCP
+</h1>
+
+<!-- VIEW 1: Disconnected -->
+<div class="view active" id="viewDisconnected">
+  <div class="section">
+    <label>Server URL</label>
+    <input id="inputUrl" type="text" placeholder="ws://localhost:3055" spellcheck="false" />
+  </div>
+  <button class="primary" id="btnConnect">Connect</button>
+  <div class="status-bar">
+    <div class="status-text">Not connected. Start the socket server with <code>bun run socket</code>.</div>
+  </div>
+</div>
+
+<!-- VIEW 2: Connected, no channel -->
+<div class="view" id="viewConnected">
+  <div class="section">
+    <label>Channel name</label>
+    <input id="inputChannel" type="text" placeholder="my-project" spellcheck="false" />
+  </div>
+  <button class="primary" id="btnJoin">Join channel</button>
+  <button class="secondary" id="btnDisconnect1">Disconnect</button>
+  <div class="status-bar">
+    <div class="status-text ok">Connected to server. Enter a channel name to begin.</div>
+  </div>
+</div>
+
+<!-- VIEW 3: Connected + joined -->
+<div class="view" id="viewJoined">
+  <div class="section">
+    <label>Active channel</label><br/>
+    <span class="channel-badge" id="channelBadge">—</span>
+  </div>
+  <div class="log" id="log">Ready.</div>
+  <button class="secondary" id="btnLeave">Leave channel</button>
+  <button class="secondary" id="btnDisconnect2">Disconnect</button>
+  <div class="status-bar">
+    <div class="status-text ok" id="statusText">Listening for commands.</div>
+  </div>
+</div>
+
+<script>
+  // ── State ────────────────────────────────────────────────────────────────
+  let ws = null;
+  let channel = null;
+  const pendingRequests = new Map(); // id → { resolve, reject, timeout }
+  const TIMEOUT_MS = parseInt(localStorage.getItem('fvmcp_timeout') || '10000', 10);
+
+  // ── Views ────────────────────────────────────────────────────────────────
+  function showView(name) {
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.getElementById('view' + name).classList.add('active');
+  }
+
+  function setDot(state) {
+    const dot = document.getElementById('statusDot');
+    dot.className = 'dot' + (state ? ' ' + state : '');
+  }
+
+  // ── Log ──────────────────────────────────────────────────────────────────
+  function log(msg, type = '') {
+    const el = document.getElementById('log');
+    const line = document.createElement('div');
+    line.style.color = type === 'error' ? '#f87171' : type === 'ok' ? '#4ade80' : '#666';
+    line.textContent = msg;
+    el.appendChild(line);
+    el.scrollTop = el.scrollHeight;
+  }
+
+  // ── Init: receive persisted values from code.js ──────────────────────────
+  window.onmessage = (event) => {
+    const msg = event.data.pluginMessage;
+    if (!msg) return;
+
+    if (msg.type === 'init') {
+      if (msg.lastUrl) document.getElementById('inputUrl').value = msg.lastUrl;
+      if (msg.lastChannel) document.getElementById('inputChannel').value = msg.lastChannel;
+      return;
+    }
+
+    if (msg.type === 'command-result') {
+      const pending = pendingRequests.get(msg.id);
+      if (pending) {
+        clearTimeout(pending.timeout);
+        pendingRequests.delete(msg.id);
+        sendWsResponse(msg.id, msg.result, null);
+      }
+      log(`✓ ${msg.id.slice(0, 8)}…`);
+      return;
+    }
+
+    if (msg.type === 'command-error') {
+      const pending = pendingRequests.get(msg.id);
+      if (pending) {
+        clearTimeout(pending.timeout);
+        pendingRequests.delete(msg.id);
+        sendWsResponse(msg.id, null, msg.error);
+      }
+      log(`✗ ${msg.error}`, 'error');
+      return;
+    }
+  };
+
+  // ── WebSocket ────────────────────────────────────────────────────────────
+  function connect() {
+    const url = document.getElementById('inputUrl').value.trim() || 'ws://localhost:3055';
+    ws = new WebSocket(url);
+
+    ws.onopen = () => {
+      setDot('connected');
+      showView('Connected');
+    };
+
+    ws.onclose = () => {
+      ws = null;
+      channel = null;
+      setDot('error');
+      showView('Disconnected');
+    };
+
+    ws.onerror = () => {
+      setDot('error');
+    };
+
+    ws.onmessage = (event) => {
+      let data;
+      try { data = JSON.parse(event.data); } catch { return; }
+
+      if (data.type === 'broadcast' && data.message?.command) {
+        handleIncomingCommand(data.message);
+      }
+    };
+  }
+
+  function joinChannel() {
+    const name = document.getElementById('inputChannel').value.trim();
+    if (!name) { alert('Enter a channel name.'); return; }
+    channel = name;
+
+    ws.send(JSON.stringify({ type: 'join', channel }));
+    document.getElementById('channelBadge').textContent = channel;
+    document.getElementById('log').innerHTML = '';
+    log('Joined channel: ' + channel, 'ok');
+    showView('Joined');
+
+    // Persist
+    parent.postMessage({ pluginMessage: {
+      type: 'persist-channel',
+      channel,
+      url: document.getElementById('inputUrl').value.trim() || 'ws://localhost:3055',
+    }}, '*');
+  }
+
+  function leaveChannel() {
+    channel = null;
+    showView('Connected');
+  }
+
+  function disconnect() {
+    if (ws) ws.close();
+  }
+
+  // ── Incoming command from MCP server ─────────────────────────────────────
+  function handleIncomingCommand(message) {
+    const { id, command, params } = message;
+    if (!id || !command) return;
+    log(`→ ${command}`);
+
+    const timeoutHandle = setTimeout(() => {
+      if (pendingRequests.has(id)) {
+        pendingRequests.delete(id);
+        sendWsResponse(id, null, `Timeout after ${TIMEOUT_MS}ms`);
+        log(`✗ timeout: ${command}`, 'error');
+      }
+    }, TIMEOUT_MS);
+
+    pendingRequests.set(id, { timeout: timeoutHandle });
+
+    parent.postMessage({ pluginMessage: {
+      type: 'execute-command',
+      id,
+      command,
+      params: params || {},
+    }}, '*');
+  }
+
+  function sendWsResponse(id, result, error) {
+    if (!ws || ws.readyState !== WebSocket.OPEN || !channel) return;
+    ws.send(JSON.stringify({
+      type: 'message',
+      channel,
+      message: { id, result: error ? null : result, error: error || null },
+    }));
+  }
+
+  // ── Button wiring ────────────────────────────────────────────────────────
+  document.getElementById('btnConnect').onclick = connect;
+  document.getElementById('btnJoin').onclick = joinChannel;
+  document.getElementById('btnLeave').onclick = leaveChannel;
+  document.getElementById('btnDisconnect1').onclick = disconnect;
+  document.getElementById('btnDisconnect2').onclick = disconnect;
+
+  document.getElementById('inputUrl').addEventListener('keydown', e => {
+    if (e.key === 'Enter') connect();
+  });
+  document.getElementById('inputChannel').addEventListener('keydown', e => {
+    if (e.key === 'Enter') joinChannel();
+  });
+</script>
+</body>
+</html>

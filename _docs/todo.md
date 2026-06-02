@@ -23,60 +23,72 @@
 
 ---
 
-## Phase 2 — Figma Plugin (code.js + ui.html)
+## Phase 2 — Figma Plugin (code.js + ui.html) ✅
 
 ### Plugin scaffold
-- [ ] Generate unique plugin ID in Figma desktop (Plugins → Development → New Plugin → note the ID)
-- [ ] Write `manifest.json` per plan spec (include `"dev"` in editorType from day one)
-- [ ] Copy `setcharacters.js` from cursor-talk-to-figma-mcp (unchanged text helper)
+- [x] Plugin ID `1643725060509766270` in manifest.json
+- [x] `manifest.json` with `"dev"` in editorType, networkAccess for ws://localhost:3055
+- [x] `setcharacters.js` carried from cursor-talk-to-figma-mcp (MIT, copyright retained)
 
 ### Plugin UI (ui.html)
-- [ ] State 1: Disconnected — URL input (default `ws://localhost:3055`), Connect button
-- [ ] State 2: Connected, no channel — channel name input (not random), Join button
-- [ ] State 3: Connected + joined — channel name shown, status dot, Disconnect button
-- [ ] On plugin open: restore last channel name via `figma.clientStorage.getAsync('lastChannel')`
-- [ ] On join: persist channel name via `figma.clientStorage.setAsync('lastChannel', name)`
-- [ ] Clean error display for connection failures (not silent)
+- [x] State 1: Disconnected — URL input (default `ws://localhost:3055`), Connect button
+- [x] State 2: Connected, no channel — channel name input, Join button, Disconnect button
+- [x] State 3: Connected + joined — channel badge, live command log, Leave + Disconnect buttons
+- [x] On plugin open: restore last channel + URL via `figma.clientStorage`
+- [x] On join: persist channel + URL via `persist-channel` message to code.js
+- [x] Status dot: grey / green / red by connection state
+- [x] Enter key on URL field → connect; Enter on channel field → join
 
 ### Plugin main thread (code.js) — message handlers
 
 **Vector creation (primary)**
-- [ ] `create_vector_from_svg` — `figma.createNodeFromSvg(params.svg)`, position, name, optional parentId
-- [ ] `create_path` — wrap single `d` string in minimal SVG envelope, call createNodeFromSvg
-- [ ] `create_polyline` — build SVG polyline from `[x,y][]`, stroke weight + color, call createNodeFromSvg
+- [x] `create_vector_from_svg` — SVG sanitizer + `figma.createNodeFromSvg`, position, name, parentId
+- [x] `create_path` — wraps `d` string in SVG envelope, optional fill/stroke
+- [x] `create_polyline` — `[x,y][]` points → SVG polyline/polygon, stroke weight + color
 
 **Primitives**
-- [ ] `create_frame`
-- [ ] `create_rectangle`
-- [ ] `create_ellipse` ← not in cursor-talk-to-figma-mcp
-- [ ] `create_text` (use setcharacters.js helper for font loading)
+- [x] `create_frame`
+- [x] `create_rectangle`
+- [x] `create_ellipse`
+- [x] `create_text` (setcharacters.js font loading, fontSize, fontFamily/Style)
 
 **Node manipulation**
-- [ ] `set_fill_color` (RGBA)
-- [ ] `set_stroke_color` (RGBA + weight)
-- [ ] `set_corner_radius`
-- [ ] `move_node`
-- [ ] `resize_node`
-- [ ] `delete_node`
-- [ ] `clone_node`
-- [ ] `set_opacity` ← not in cursor-talk-to-figma-mcp
+- [x] `set_fill_color` (RGBA)
+- [x] `set_stroke_color` (RGBA + weight)
+- [x] `set_corner_radius`
+- [x] `move_node`
+- [x] `resize_node`
+- [x] `delete_node`
+- [x] `clone_node`
+- [x] `set_opacity`
+- [x] `group_nodes` / `ungroup_nodes`
+
+**Batch**
+- [x] `create_batch` — array of commands, executes sequentially, returns per-command results
 
 **Document / selection**
-- [ ] `get_document_info`
-- [ ] `get_selection`
-- [ ] `get_node_info`
-- [ ] `set_focus` (scrollAndZoomIntoView)
+- [x] `get_document_info` (includes all pages)
+- [x] `get_selection`
+- [x] `get_node_info`
+- [x] `set_focus`
+- [x] `get_page_list`
+- [x] `switch_page` (by ID or name)
+
+**Styles**
+- [x] `get_styles` (paint + text styles)
+- [x] `apply_style`
+- [x] `get_components`
 
 **Export**
-- [ ] `export_node_as_svg` — return SVG string of any node
-- [ ] `export_node_as_png` — return base64 PNG at specified scale
+- [x] `export_node_as_svg`
+- [x] `export_node_as_png` (base64, configurable scale)
 
-**Connection**
-- [ ] `join_channel`
+**Health**
+- [x] `health_check` (version, current page, timestamp)
 
 ### Error handling in code.js
-- [ ] All handlers return `{ error: string }` on failure (never uncaught throws)
-- [ ] Unknown message type returns structured error, not silent ignore
+- [x] All handlers throw → caught in dispatcher → `command-error` message → structured WS response
+- [x] Unknown command throws with name in message
 
 ---
 
