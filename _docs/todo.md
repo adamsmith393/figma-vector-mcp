@@ -157,15 +157,15 @@
 - [x] **Fixed optional chaining in `ws.onmessage`** — `data.message?.command` → `data.message && data.message.command` (Figma sandbox compat)
 - [x] **Better log output** — success now logs `✓ create_vector_from_svg → node 7:12` instead of truncated UUID
 
-### P0 — Bugs Found in DevOps Review (fix before next session)
-- [ ] **`joinChannel` always times out** (`src/server.ts`) — join is relay-level, never gets a response; generates spurious `[WARN] Auto-join failed: Request timed out` every connect. Fix: send `ws.send()` directly, skip `pendingRequests` for join. (F-001)
-- [ ] **`btoa` PNG export crashes on large nodes** (`code.js:635`) — `String.fromCharCode.apply(null, bytes)` exceeds JS call stack for large frames. Fix: chunked btoa in 8192-byte increments. (F-002)
+### P0 — Bugs Found in DevOps Review ✅
+- [x] **`joinChannel` always times out** (`src/server.ts`) — fixed: `ws.send()` directly, no pendingRequest. `5847ca6`
+- [x] **`btoa` PNG export crashes on large nodes** — fixed: chunked btoa (8192-byte chunks). `5847ca6`
 
 ### P1 — High value
-- [ ] **`set_gradient_fill` tool** — expose Figma `GradientPaint` API. Params: `nodeId`, `type` (LINEAR/RADIAL), `stops` array `{color, position}`, `angle`. Add to both `code.js` and `server.ts`.
-- [ ] **Fix esbuild `build:plugin` output** — script outputs `code.bundle.js` but `manifest.json` points to `code.js`; build step is disconnected. Rename source to `code.src.js`, output to `code.js`, update manifest. Add `esbuild` to devDeps. (F-003)
-- [ ] **Pin `uuid` and `ws` deps** — currently `"latest"`; pin to `^10.0.0` and `^8.18.0`. (F-004)
-- [ ] **Replace `getComponents` full scan** — use `figma.root.findAllWithCriteria({ types: ['COMPONENT'] })` instead of `findAll()`. (F-005)
+- [x] **`set_gradient_fill` tool** — LINEAR/RADIAL via Figma `GradientPaint` API; stops + angle params. `code.js`, `code.src.js`, `server.ts`. `5847ca6`
+- [x] **Fix esbuild `build:plugin` output** — source is `code.src.js`, output overwrites `code.js` (what Figma loads); `--target=es2017`; `esbuild` added to devDeps. `5847ca6`
+- [x] **Pin `uuid` and `ws` deps** — `^10.0.0` / `^8.18.0`. `5847ca6`
+- [x] **Replace `getComponents` full scan** — `findAllWithCriteria({ types: ['COMPONENT'] })`. `5847ca6`
 
 ### P2 — Polish
 - [ ] **Processing indicator in plugin UI** — when command received, set dot to amber + status "Processing…". Clear on resolution.
@@ -248,4 +248,4 @@
 
 ---
 
-*Last updated: 2026-06-02 — DevOps formal review complete (6.5/10). See `dev-ops/reviews/WM-Figma-Vecor-MCP/` for full findings.*
+*Last updated: 2026-06-02 — Sprint 2 P0+P1 complete (`5847ca6`). Score: ~8/10. P2 + Phase 6 (README, publish) remaining.*
