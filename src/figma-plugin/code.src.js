@@ -671,8 +671,12 @@ async function setTextStyle(params) {
 
 async function setCornerRadius(params) {
   const { nodeId, radius } = params;
-  const node = await figma.getNodeByIdAsync(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
+  var node = await figma.getNodeByIdAsync(nodeId);
+  if (!node) {
+    await figma.loadAllPagesAsync();
+    node = await figma.getNodeByIdAsync(nodeId);
+  }
+  if (!node) throw new Error('Node ' + nodeId + ' not found');
   if (!('cornerRadius' in node)) throw new Error(`Node ${nodeId} does not support corner radius`);
   node.cornerRadius = radius;
   return nodeInfo(node);
@@ -902,6 +906,11 @@ async function getSelection() {
 async function getNodeInfo(params) {
   var nodeId = params.nodeId;
   var node = await figma.getNodeByIdAsync(nodeId);
+  // Retry after loading all pages — dynamic-page mode may not have the node's page in memory (INC-011).
+  if (!node) {
+    await figma.loadAllPagesAsync();
+    node = await figma.getNodeByIdAsync(nodeId);
+  }
   if (!node) throw new Error('Node ' + nodeId + ' not found');
 
   var info = Object.assign({}, nodeInfo(node), {
@@ -1037,6 +1046,9 @@ async function duplicateFrameToPage(params) {
 
   var targetPage = figma.root.children.find(function(p) { return p.id === params.targetPageId; });
   if (!targetPage) throw new Error('Target page not found: ' + params.targetPageId);
+
+  // Must load the target page before appending — dynamic-page mode requires explicit load (INC-012).
+  await targetPage.loadAsync();
 
   var clone = node.clone();
   targetPage.appendChild(clone);
@@ -1209,6 +1221,7 @@ async function getLibraryComponents(params) {
   // for components we use figma.teamLibrary.getComponentSetsInFileAsync — however
   // this requires the Plugin API with the 'teamlibrary' permission in the manifest.
   // We return local components plus a note if team library access is unavailable.
+  await figma.loadAllPagesAsync();
   var local = figma.root.findAllWithCriteria({ types: ['COMPONENT'] });
   var filtered = query
     ? local.filter(function(c) { return c.name.toLowerCase().indexOf(query) !== -1; })
@@ -1282,6 +1295,8 @@ async function applyStyle(params) {
 }
 
 async function getComponents() {
+  // findAllWithCriteria traverses all pages — must load them first in dynamic-page mode (INC-012).
+  await figma.loadAllPagesAsync();
   var components = figma.root.findAllWithCriteria({ types: ['COMPONENT'] });
   return {
     components: components.map(function(c) {

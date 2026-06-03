@@ -98,6 +98,16 @@ const RULES = [
     skip: /figma\.getLocalTextStylesAsync/,
     note: 'Use await figma.getLocalTextStylesAsync() in dynamic-page mode',
   },
+  {
+    label: 'figma.root.findAllWithCriteria without loadAllPagesAsync (cross-page search)',
+    // Flag bare findAllWithCriteria calls — they need loadAllPagesAsync first in dynamic-page mode.
+    // Skip lines that are immediately preceded by a loadAllPagesAsync call (checked at scan time via context).
+    // For simplicity: skip if the function body containing this call also has loadAllPagesAsync nearby.
+    // We implement this as a file-level check below rather than per-line skip.
+    pattern: /figma\.root\.findAllWithCriteria\s*\(/,
+    skip: /loadAllPagesAsync/,
+    note: 'Ensure await figma.loadAllPagesAsync() is called before figma.root.findAllWithCriteria() in dynamic-page mode',
+  },
 ];
 
 let source;
@@ -119,8 +129,13 @@ for (let i = 0; i < lines.length; i++) {
 
   for (const rule of RULES) {
     if (!rule.pattern.test(line)) continue;
-    // If a skip pattern is defined and also matches, it's the safe variant — skip
-    if (rule.skip && rule.skip.test(line)) continue;
+    // If a skip pattern is defined, check the current line AND up to 5 preceding lines
+    // (handles cases where the guard appears on a prior line, e.g. loadAllPagesAsync above findAllWithCriteria)
+    if (rule.skip) {
+      const windowStart = Math.max(0, i - 5);
+      const context = lines.slice(windowStart, i + 1).join('\n');
+      if (rule.skip.test(context)) continue;
+    }
     violations.push({
       line: i + 1,
       col: (line.match(rule.pattern) || { index: 0 }).index + 1,

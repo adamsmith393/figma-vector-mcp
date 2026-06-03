@@ -591,8 +591,12 @@
   }
   async function setCornerRadius(params) {
     const { nodeId, radius } = params;
-    const node = await figma.getNodeByIdAsync(nodeId);
-    if (!node) throw new Error(`Node ${nodeId} not found`);
+    var node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) {
+      await figma.loadAllPagesAsync();
+      node = await figma.getNodeByIdAsync(nodeId);
+    }
+    if (!node) throw new Error("Node " + nodeId + " not found");
     if (!("cornerRadius" in node)) throw new Error(`Node ${nodeId} does not support corner radius`);
     node.cornerRadius = radius;
     return nodeInfo(node);
@@ -789,6 +793,10 @@
   async function getNodeInfo(params) {
     var nodeId = params.nodeId;
     var node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) {
+      await figma.loadAllPagesAsync();
+      node = await figma.getNodeByIdAsync(nodeId);
+    }
     if (!node) throw new Error("Node " + nodeId + " not found");
     var info = Object.assign({}, nodeInfo(node), {
       x: "x" in node ? node.x : void 0,
@@ -902,6 +910,7 @@
       return p.id === params.targetPageId;
     });
     if (!targetPage) throw new Error("Target page not found: " + params.targetPageId);
+    await targetPage.loadAsync();
     var clone = node.clone();
     targetPage.appendChild(clone);
     if (params.x !== void 0) clone.x = params.x;
@@ -1028,6 +1037,7 @@
   }
   async function getLibraryComponents(params) {
     var query = params.query ? params.query.toLowerCase() : null;
+    await figma.loadAllPagesAsync();
     var local = figma.root.findAllWithCriteria({ types: ["COMPONENT"] });
     var filtered = query ? local.filter(function(c) {
       return c.name.toLowerCase().indexOf(query) !== -1;
@@ -1086,6 +1096,7 @@
     return nodeInfo(node);
   }
   async function getComponents() {
+    await figma.loadAllPagesAsync();
     var components = figma.root.findAllWithCriteria({ types: ["COMPONENT"] });
     return {
       components: components.map(function(c) {
