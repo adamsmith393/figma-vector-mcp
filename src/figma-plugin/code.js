@@ -359,6 +359,8 @@
     var type = params.type || "LINEAR";
     var stops = params.stops;
     var angle = params.angle != null ? params.angle : 0;
+    var center = params.center;
+    var gradientTransformOverride = params.gradientTransform;
     if (!stops || !Array.isArray(stops) || stops.length < 2) {
       throw new Error("stops must be an array of at least 2 {color, position} objects");
     }
@@ -373,23 +375,57 @@
       };
     });
     var paint;
-    if (type === "RADIAL") {
+    if (gradientTransformOverride) {
+      var figmaType = "GRADIENT_LINEAR";
+      if (type === "RADIAL") figmaType = "GRADIENT_RADIAL";
+      if (type === "ANGULAR") figmaType = "GRADIENT_ANGULAR";
+      if (type === "DIAMOND") figmaType = "GRADIENT_DIAMOND";
       paint = {
-        type: "GRADIENT_RADIAL",
-        gradientTransform: [[0.5, 0, 0.5], [0, 0.5, 0.5]],
+        type: figmaType,
+        gradientTransform: gradientTransformOverride,
         gradientStops
       };
-    } else {
+    } else if (type === "RADIAL") {
+      var cx = center && center[0] != null ? center[0] : 0.5;
+      var cy = center && center[1] != null ? center[1] : 0.5;
+      paint = {
+        type: "GRADIENT_RADIAL",
+        gradientTransform: [[0.5, 0, cx], [0, 0.5, cy]],
+        gradientStops
+      };
+    } else if (type === "ANGULAR") {
       var rad = (angle - 90) * Math.PI / 180;
       var cos = Math.cos(rad);
       var sin = Math.sin(rad);
       var tx = 0.5 - 0.5 * cos + 0.5 * sin;
       var ty = 0.5 - 0.5 * sin - 0.5 * cos;
       paint = {
-        type: "GRADIENT_LINEAR",
+        type: "GRADIENT_ANGULAR",
         gradientTransform: [
           [cos, -sin, tx],
           [sin, cos, ty]
+        ],
+        gradientStops
+      };
+    } else if (type === "DIAMOND") {
+      var dcx = center && center[0] != null ? center[0] : 0.5;
+      var dcy = center && center[1] != null ? center[1] : 0.5;
+      paint = {
+        type: "GRADIENT_DIAMOND",
+        gradientTransform: [[0.5, 0, dcx], [0, 0.5, dcy]],
+        gradientStops
+      };
+    } else {
+      var lrad = (angle - 90) * Math.PI / 180;
+      var lcos = Math.cos(lrad);
+      var lsin = Math.sin(lrad);
+      var ltx = 0.5 - 0.5 * lcos + 0.5 * lsin;
+      var lty = 0.5 - 0.5 * lsin - 0.5 * lcos;
+      paint = {
+        type: "GRADIENT_LINEAR",
+        gradientTransform: [
+          [lcos, -lsin, ltx],
+          [lsin, lcos, lty]
         ],
         gradientStops
       };

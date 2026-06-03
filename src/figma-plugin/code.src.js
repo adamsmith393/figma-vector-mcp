@@ -396,9 +396,11 @@ async function createText(params) {
 
 async function setGradientFill(params) {
   var nodeId = params.nodeId;
-  var type = params.type || 'LINEAR'; // 'LINEAR' or 'RADIAL'
+  var type = params.type || 'LINEAR'; // 'LINEAR' | 'RADIAL' | 'ANGULAR' | 'DIAMOND'
   var stops = params.stops;           // [{color:{r,g,b,a}, position:0..1}, ...]
-  var angle = (params.angle != null) ? params.angle : 0; // degrees (LINEAR only)
+  var angle = (params.angle != null) ? params.angle : 0; // degrees (LINEAR / ANGULAR)
+  var center = params.center;         // [cx, cy] 0..1 — RADIAL focal point
+  var gradientTransformOverride = params.gradientTransform; // raw 2x3 matrix override
 
   if (!stops || !Array.isArray(stops) || stops.length < 2) {
     throw new Error('stops must be an array of at least 2 {color, position} objects');
@@ -418,29 +420,66 @@ async function setGradientFill(params) {
 
   var paint;
 
-  if (type === 'RADIAL') {
-    // Radial: centred, fills the bounding box.
-    // gradientTransform is a 2x3 affine matrix — identity centres a radial gradient.
+  // Raw gradientTransform override takes precedence over all shorthand params.
+  if (gradientTransformOverride) {
+    var figmaType = 'GRADIENT_LINEAR';
+    if (type === 'RADIAL')   figmaType = 'GRADIENT_RADIAL';
+    if (type === 'ANGULAR')  figmaType = 'GRADIENT_ANGULAR';
+    if (type === 'DIAMOND')  figmaType = 'GRADIENT_DIAMOND';
     paint = {
-      type: 'GRADIENT_RADIAL',
-      gradientTransform: [[0.5, 0, 0.5], [0, 0.5, 0.5]],
+      type: figmaType,
+      gradientTransform: gradientTransformOverride,
       gradientStops: gradientStops,
     };
-  } else {
-    // Linear: angle in degrees, where 0° = top→bottom, 90° = left→right.
-    // Figma's gradientTransform maps the gradient's own coordinate space onto the node.
-    // We build a 2x3 rotation matrix rotated by (angle - 90°) to align 0° = top→bottom.
+  } else if (type === 'RADIAL') {
+    // RADIAL: circular gradient centred at `center` (default 0.5, 0.5).
+    // Figma's GRADIENT_RADIAL transform: [[scaleX, 0, cx], [0, scaleY, cy]]
+    // scaleX/scaleY control the radius (0.5 = fills the node half-width in each direction).
+    var cx = (center && center[0] != null) ? center[0] : 0.5;
+    var cy = (center && center[1] != null) ? center[1] : 0.5;
+    paint = {
+      type: 'GRADIENT_RADIAL',
+      gradientTransform: [[0.5, 0, cx], [0, 0.5, cy]],
+      gradientStops: gradientStops,
+    };
+  } else if (type === 'ANGULAR') {
+    // ANGULAR (conic) gradient: sweeps around a centre point.
+    // angle rotates the start position; centre is always 0.5,0.5.
     var rad = ((angle - 90) * Math.PI) / 180;
     var cos = Math.cos(rad);
     var sin = Math.sin(rad);
-    // Translate so the gradient is centred on the node (0.5, 0.5 anchor).
     var tx = 0.5 - 0.5 * cos + 0.5 * sin;
     var ty = 0.5 - 0.5 * sin - 0.5 * cos;
     paint = {
-      type: 'GRADIENT_LINEAR',
+      type: 'GRADIENT_ANGULAR',
       gradientTransform: [
         [cos, -sin, tx],
         [sin,  cos, ty],
+      ],
+      gradientStops: gradientStops,
+    };
+  } else if (type === 'DIAMOND') {
+    // DIAMOND gradient: like radial but diamond-shaped. Same transform convention as RADIAL.
+    var dcx = (center && center[0] != null) ? center[0] : 0.5;
+    var dcy = (center && center[1] != null) ? center[1] : 0.5;
+    paint = {
+      type: 'GRADIENT_DIAMOND',
+      gradientTransform: [[0.5, 0, dcx], [0, 0.5, dcy]],
+      gradientStops: gradientStops,
+    };
+  } else {
+    // LINEAR: angle in degrees, where 0° = top→bottom, 90° = left→right.
+    // Figma's gradientTransform maps the gradient's own coordinate space onto the node.
+    var lrad = ((angle - 90) * Math.PI) / 180;
+    var lcos = Math.cos(lrad);
+    var lsin = Math.sin(lrad);
+    var ltx = 0.5 - 0.5 * lcos + 0.5 * lsin;
+    var lty = 0.5 - 0.5 * lsin - 0.5 * lcos;
+    paint = {
+      type: 'GRADIENT_LINEAR',
+      gradientTransform: [
+        [lcos, -lsin, ltx],
+        [lsin,  lcos, lty],
       ],
       gradientStops: gradientStops,
     };

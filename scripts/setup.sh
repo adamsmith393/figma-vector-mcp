@@ -25,10 +25,13 @@ LOCAL=0
 INSTALL_LAUNCHD=0
 UNINSTALL=0
 
+INSTALL_HOOKS=0
+
 for arg in "$@"; do
   case "$arg" in
     --local)      LOCAL=1 ;;
     --launchd)    INSTALL_LAUNCHD=1 ;;
+    --hooks)      INSTALL_HOOKS=1 ;;
     --uninstall)  UNINSTALL=1 ;;
   esac
 done
@@ -179,6 +182,14 @@ PLIST
   launchctl load "$LAUNCHD_PLIST" 2>/dev/null && \
     echo "  Socket relay will start automatically on login." || \
     echo "  Plist written but launchctl load failed — try: launchctl load $LAUNCHD_PLIST"
+fi
+
+# ── Git hooks ────────────────────────────────────────────────────────────────
+
+if [ $INSTALL_HOOKS -eq 1 ]; then
+  echo ""
+  echo "Installing git pre-commit hook (sandbox lint)…"
+  bash "$SCRIPT_DIR/install-hooks.sh"
 fi
 
 # ── Next steps ────────────────────────────────────────────────────────────────

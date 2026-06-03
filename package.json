@@ -20,7 +20,8 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "build:plugin": "esbuild src/figma-plugin/code.src.js --bundle --outfile=src/figma-plugin/code.js --platform=browser --target=es2017 --format=iife",
-    "pub:release": "bun run build && npm publish"
+    "pub:release": "bun run build && npm publish",
+    "lint:plugin": "node scripts/lint-sandbox.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",

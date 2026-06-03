@@ -321,12 +321,17 @@ const GradientStop = z.object({
 
 server.tool(
   "set_gradient_fill",
-  "Apply a linear or radial gradient fill to a Figma node. Replaces any existing fills. Stops must be sorted by position (0 → 1).",
+  "Apply a gradient fill to a Figma node. Supports LINEAR, RADIAL, ANGULAR (conic), and DIAMOND types. Replaces any existing fills. Stops must be sorted by position (0 → 1).",
   {
     ...NodeId,
-    type: z.enum(["LINEAR", "RADIAL"]).default("LINEAR").describe("Gradient type"),
+    type: z.enum(["LINEAR", "RADIAL", "ANGULAR", "DIAMOND"]).default("LINEAR").describe("Gradient type"),
     stops: z.array(GradientStop).min(2).describe("At least 2 colour stops, sorted by position 0→1"),
-    angle: z.number().min(0).max(360).optional().default(0).describe("Rotation in degrees — 0 = top→bottom, 90 = left→right (LINEAR only)"),
+    angle: z.number().min(0).max(360).optional().default(0).describe("Rotation in degrees — 0 = top→bottom, 90 = left→right (LINEAR and ANGULAR)"),
+    center: z.tuple([z.number(), z.number()]).optional().describe("Focal point [cx, cy] in 0–1 node-relative coordinates (RADIAL and DIAMOND, default [0.5, 0.5])"),
+    gradientTransform: z.tuple([
+      z.tuple([z.number(), z.number(), z.number()]),
+      z.tuple([z.number(), z.number(), z.number()]),
+    ]).optional().describe("Raw 2×3 affine gradientTransform matrix — overrides angle/center when provided"),
   },
   async (params) => {
     try { return ok(await sendCommandToFigma("set_gradient_fill", params)); }
