@@ -216,6 +216,9 @@ async function handleCommand(command, params) {
     case 'delete_node':             return deleteNode(params);
     case 'clone_node':              return cloneNode(params);
     case 'set_opacity':             return setOpacity(params);
+    case 'set_effect':              return setEffect(params);
+    case 'set_blend_mode':          return setBlendMode(params);
+    case 'set_image_fill':          return setImageFill(params);
     case 'group_nodes':             return groupNodes(params);
     case 'ungroup_nodes':           return ungroupNodes(params);
 
@@ -233,6 +236,15 @@ async function handleCommand(command, params) {
     case 'set_focus':               return setFocus(params);
     case 'get_page_list':           return getPageList();
     case 'switch_page':             return switchPage(params);
+
+    // ── Wishlist tools ──
+    case 'boolean_operation':       return booleanOperation(params);
+    case 'set_layout_grid':         return setLayoutGrid(params);
+    case 'register_node':           return registerNode(params);
+    case 'resolve_node':            return resolveNode(params);
+    case 'screenshot_current_page': return screenshotCurrentPage(params);
+    case 'get_library_components':  return getLibraryComponents(params);
+    case 'create_mask':             return createMask(params);
 
     // ── Styles ──
     case 'get_styles':              return getStyles();
@@ -511,6 +523,8 @@ async function setAutoLayout(params) {
   var primaryAxisAlign = params.primaryAxisAlign || 'MIN';   // MIN | CENTER | MAX | SPACE_BETWEEN
   var counterAxisAlign = params.counterAxisAlign || 'MIN';   // MIN | CENTER | MAX | BASELINE
   var wrap = params.wrap || false;
+  var primaryAxisSizingMode = params.primaryAxisSizingMode || null; // 'FIXED' | 'AUTO'
+  var counterAxisSizingMode = params.counterAxisSizingMode || null; // 'FIXED' | 'AUTO'
 
   var node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error('Node ' + nodeId + ' not found');
@@ -526,6 +540,10 @@ async function setAutoLayout(params) {
   node.primaryAxisAlignItems = primaryAxisAlign;
   node.counterAxisAlignItems = counterAxisAlign;
   node.layoutWrap = wrap ? 'WRAP' : 'NO_WRAP';
+
+  // Sizing mode: FIXED keeps the frame at its set dimensions; AUTO hugs children (default).
+  if (primaryAxisSizingMode) node.primaryAxisSizingMode = primaryAxisSizingMode;
+  if (counterAxisSizingMode) node.counterAxisSizingMode = counterAxisSizingMode;
 
   // padding: number (all sides) or {top, right, bottom, left}
   if (padding != null) {
@@ -707,6 +725,71 @@ async function setOpacity(params) {
   return nodeInfo(node);
 }
 
+// ─── Effects, blend modes, image fill ────────────────────────────────────────
+
+async function setEffect(params) {
+  var nodeId = params.nodeId;
+  var effects = params.effects;
+  if (!Array.isArray(effects)) throw new Error('effects must be an array');
+
+  var node = await figma.getNodeByIdAsync(nodeId);
+  if (!node) throw new Error('Node ' + nodeId + ' not found');
+  if (!('effects' in node)) throw new Error('Node ' + nodeId + ' does not support effects');
+
+  node.effects = effects.map(function(e) {
+    var base = {
+      type: e.type,
+      visible: e.visible !== false,
+      radius: (e.blur != null) ? e.blur : 4,
+    };
+    if (e.type === 'DROP_SHADOW' || e.type === 'INNER_SHADOW') {
+      var c = e.color || { r: 0, g: 0, b: 0, a: 0.25 };
+      base.color = { r: c.r, g: c.g, b: c.b, a: (c.a != null) ? c.a : 0.25 };
+      base.offset = e.offset || { x: 0, y: 4 };
+      base.spread = (e.spread != null) ? e.spread : 0;
+      base.blendMode = 'NORMAL';
+    }
+    return base;
+  });
+
+  return nodeInfo(node);
+}
+
+async function setBlendMode(params) {
+  var node = await figma.getNodeByIdAsync(params.nodeId);
+  if (!node) throw new Error('Node ' + params.nodeId + ' not found');
+  if (!('blendMode' in node)) throw new Error('Node ' + params.nodeId + ' does not support blend modes');
+  node.blendMode = params.mode;
+  return nodeInfo(node);
+}
+
+async function setImageFill(params) {
+  var node = await figma.getNodeByIdAsync(params.nodeId);
+  if (!node) throw new Error('Node ' + params.nodeId + ' not found');
+  if (!('fills' in node)) throw new Error('Node ' + params.nodeId + ' does not support fills');
+
+  // Decode base64 string to Uint8Array without TextDecoder (sandbox safe).
+  var b64 = params.base64;
+  var binary = atob(b64);
+  var bytes = new Uint8Array(binary.length);
+  for (var i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+
+  var image = figma.createImage(bytes);
+  var scaleMode = params.scaleMode || 'FILL'; // 'FILL' | 'FIT' | 'CROP' | 'TILE'
+  var opacity = (params.opacity != null) ? params.opacity : 1;
+
+  node.fills = [{
+    type: 'IMAGE',
+    imageHash: image.hash,
+    scaleMode: scaleMode,
+    opacity: opacity,
+  }];
+
+  return nodeInfo(node);
+}
+
 async function groupNodes(params) {
   const { nodeIds, name, parentId } = params;
   if (!nodeIds || !Array.isArray(nodeIds) || nodeIds.length < 1) throw new Error('nodeIds must be a non-empty array');
@@ -735,13 +818,50 @@ async function ungroupNodes(params) {
 
 // ─── Batch ───────────────────────────────────────────────────────────────────
 
+// Resolve $prev and $results.N.field reference tokens in batch params (N-002).
+// Walks every string value in a params object and replaces tokens with actual values.
+function resolveBatchRefs(params, results) {
+  if (!params || typeof params !== 'object') return params;
+  var resolved = {};
+  var keys = Object.keys(params);
+  for (var i = 0; i < keys.length; i++) {
+    var key = keys[i];
+    var val = params[key];
+    if (typeof val === 'string') {
+      // $prev — last result's value at this same key, or the whole result object
+      if (val === '$prev') {
+        var last = results.length > 0 ? results[results.length - 1] : null;
+        val = (last && last.result != null) ? last.result : val;
+      } else if (val === '$prev.id') {
+        var lastR = results.length > 0 ? results[results.length - 1] : null;
+        val = (lastR && lastR.result && lastR.result.id != null) ? lastR.result.id : val;
+      } else {
+        // $results.N.field — e.g. "$results.0.id"
+        var m = val.match(/^\$results\.(\d+)\.(.+)$/);
+        if (m) {
+          var idx = parseInt(m[1], 10);
+          var field = m[2];
+          if (idx < results.length && results[idx].result != null) {
+            val = results[idx].result[field] !== undefined ? results[idx].result[field] : val;
+          }
+        }
+      }
+    } else if (val && typeof val === 'object' && !Array.isArray(val)) {
+      val = resolveBatchRefs(val, results);
+    }
+    resolved[key] = val;
+  }
+  return resolved;
+}
+
 async function createBatch(params) {
   const { commands } = params;
   if (!commands || !Array.isArray(commands)) throw new Error('commands must be an array');
   const results = [];
   for (const cmd of commands) {
     try {
-      const result = await handleCommand(cmd.command, cmd.params);
+      const resolvedParams = resolveBatchRefs(cmd.params || {}, results);
+      const result = await handleCommand(cmd.command, resolvedParams);
       results.push({ command: cmd.command, success: true, result });
     } catch (err) {
       results.push({ command: cmd.command, success: false, error: err.message || String(err) });
@@ -874,10 +994,11 @@ async function findNodes(params) {
   if (params.pageId) {
     page = figma.root.children.find(function(p) { return p.id === params.pageId; });
     if (!page) throw new Error('Page not found: ' + params.pageId);
-    await page.loadAsync();
   } else {
     page = figma.currentPage;
   }
+  // Always load the page to ensure recently created nodes are visible (N-003).
+  await page.loadAsync();
 
   var results = [];
   function walk(node) {
@@ -963,6 +1084,165 @@ async function batchSetProperties(params) {
     }
   }
   return { results: results };
+}
+
+// ─── Sprint 4 Wishlist Tools ─────────────────────────────────────────────────
+
+// W-004 — Boolean operations
+async function booleanOperation(params) {
+  var nodeIds = params.nodeIds;
+  var operation = params.operation; // 'UNION' | 'SUBTRACT' | 'INTERSECT' | 'EXCLUDE'
+  var name = params.name;
+
+  if (!Array.isArray(nodeIds) || nodeIds.length < 2) {
+    throw new Error('nodeIds must be an array of at least 2 node IDs');
+  }
+
+  var nodes = [];
+  for (var i = 0; i < nodeIds.length; i++) {
+    var n = await figma.getNodeByIdAsync(nodeIds[i]);
+    if (!n) throw new Error('Node not found: ' + nodeIds[i]);
+    nodes.push(n);
+  }
+
+  var result;
+  if (operation === 'UNION')     result = figma.union(nodes, nodes[0].parent);
+  else if (operation === 'SUBTRACT')  result = figma.subtract(nodes, nodes[0].parent);
+  else if (operation === 'INTERSECT') result = figma.intersect(nodes, nodes[0].parent);
+  else if (operation === 'EXCLUDE')   result = figma.exclude(nodes, nodes[0].parent);
+  else throw new Error('Unknown boolean operation: ' + operation);
+
+  if (name) result.name = name;
+  selectAndFocus([result]);
+  return nodeInfo(result);
+}
+
+// W-005 — Layout grids
+async function setLayoutGrid(params) {
+  var node = await figma.getNodeByIdAsync(params.nodeId);
+  if (!node) throw new Error('Node ' + params.nodeId + ' not found');
+  if (!('layoutGrids' in node)) throw new Error('Node does not support layout grids');
+
+  var grids = params.grids;
+  if (!Array.isArray(grids)) throw new Error('grids must be an array');
+
+  node.layoutGrids = grids.map(function(g) {
+    var grid = {
+      pattern: g.pattern || 'COLUMNS',
+      visible: g.visible !== false,
+      color: g.color
+        ? { r: g.color.r, g: g.color.g, b: g.color.b, a: (g.color.a != null) ? g.color.a : 0.1 }
+        : { r: 0.6, g: 0.6, b: 1, a: 0.1 },
+    };
+    if (g.pattern === 'GRID') {
+      grid.sectionSize = (g.sectionSize != null) ? g.sectionSize : 8;
+    } else {
+      // COLUMNS or ROWS
+      grid.count = (g.count != null) ? g.count : 12;
+      grid.gutterSize = (g.gutterSize != null) ? g.gutterSize : 16;
+      grid.offset = (g.offset != null) ? g.offset : 0;
+      grid.alignment = g.alignment || 'STRETCH';
+      if (g.sectionSize != null) grid.sectionSize = g.sectionSize;
+    }
+    return grid;
+  });
+
+  return nodeInfo(node);
+}
+
+// W-006 — Named node registry (persisted in figma.clientStorage per document)
+async function registerNode(params) {
+  var alias = params.alias;
+  var nodeId = params.nodeId;
+  if (!alias || !nodeId) throw new Error('alias and nodeId are required');
+
+  var key = 'node-registry-' + figma.root.id;
+  var raw = await figma.clientStorage.getAsync(key);
+  var registry = raw ? JSON.parse(raw) : {};
+  registry[alias] = nodeId;
+  await figma.clientStorage.setAsync(key, JSON.stringify(registry));
+  return { alias: alias, nodeId: nodeId, registered: true };
+}
+
+async function resolveNode(params) {
+  var alias = params.alias;
+  if (!alias) throw new Error('alias is required');
+
+  var key = 'node-registry-' + figma.root.id;
+  var raw = await figma.clientStorage.getAsync(key);
+  var registry = raw ? JSON.parse(raw) : {};
+
+  if (!registry[alias]) throw new Error('Alias not found: "' + alias + '". Use register_node to create it.');
+  return { alias: alias, nodeId: registry[alias] };
+}
+
+// W-007 — Viewport screenshot (export current page as PNG)
+async function screenshotCurrentPage(params) {
+  var scale = (params && params.scale != null) ? params.scale : 1;
+  // Export all top-level nodes on the current page at the requested scale.
+  // Figma does not expose a direct viewport screenshot API from the plugin sandbox,
+  // so we export the full page bounding box by temporarily selecting all nodes.
+  var page = figma.currentPage;
+  await page.loadAsync();
+  if (page.children.length === 0) return { base64: '', note: 'Page is empty' };
+
+  // Use the first top-level node's exportAsync as a proxy, or export all children
+  // wrapped in a group temporarily. Simpler: export page.children[0] with fill,
+  // or use a direct approach: export the page itself.
+  var bytes = await page.exportAsync({ format: 'PNG', constraint: { type: 'SCALE', value: scale } });
+
+  // Encode to base64 in chunks (sandbox-safe, no TextDecoder needed)
+  var CHUNK = 8192;
+  var result = '';
+  for (var i = 0; i < bytes.length; i += CHUNK) {
+    var chunk = bytes.subarray(i, i + CHUNK);
+    result += String.fromCharCode.apply(null, chunk);
+  }
+  return { base64: btoa(result), scale: scale };
+}
+
+// W-008 — Library components (from linked team libraries)
+async function getLibraryComponents(params) {
+  var query = params.query ? params.query.toLowerCase() : null;
+  // figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync is for variables;
+  // for components we use figma.teamLibrary.getComponentSetsInFileAsync — however
+  // this requires the Plugin API with the 'teamlibrary' permission in the manifest.
+  // We return local components plus a note if team library access is unavailable.
+  var local = figma.root.findAllWithCriteria({ types: ['COMPONENT'] });
+  var filtered = query
+    ? local.filter(function(c) { return c.name.toLowerCase().indexOf(query) !== -1; })
+    : local;
+
+  return {
+    components: filtered.map(function(c) {
+      return { id: c.id, name: c.name, key: c.key || null, description: c.description || '' };
+    }),
+    note: 'Returns local components only. Team library access requires additional manifest permissions.',
+  };
+}
+
+// W-009 — Masking
+async function createMask(params) {
+  var maskNode = await figma.getNodeByIdAsync(params.maskNodeId);
+  if (!maskNode) throw new Error('Mask node not found: ' + params.maskNodeId);
+  var targetNode = await figma.getNodeByIdAsync(params.targetNodeId);
+  if (!targetNode) throw new Error('Target node not found: ' + params.targetNodeId);
+
+  // Both nodes must share a parent. Group them, then set the bottom one as mask.
+  var parent = maskNode.parent;
+  if (!parent) throw new Error('Mask node has no parent');
+
+  // Ensure mask node is positioned below target in the layer stack (bottom = mask).
+  var group = figma.group([maskNode, targetNode], parent);
+  // In Figma, the bottom-most child of a group becomes the mask when isMask = true.
+  // Reorder: maskNode at index 0 (bottom), targetNode at index 1 (top).
+  group.insertChild(0, maskNode);
+  group.insertChild(1, targetNode);
+  maskNode.isMask = true;
+
+  group.name = params.name || (maskNode.name + ' mask');
+  selectAndFocus([group]);
+  return nodeInfo(group);
 }
 
 // ─── Styles ──────────────────────────────────────────────────────────────────

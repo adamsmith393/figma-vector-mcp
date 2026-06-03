@@ -360,6 +360,8 @@ server.tool(
     primaryAxisAlign: z.enum(["MIN", "CENTER", "MAX", "SPACE_BETWEEN"]).optional().default("MIN").describe("Alignment along main axis"),
     counterAxisAlign: z.enum(["MIN", "CENTER", "MAX", "BASELINE"]).optional().default("MIN").describe("Alignment along cross axis"),
     wrap: z.boolean().optional().default(false).describe("Enable wrapping (WRAP)"),
+    primaryAxisSizingMode: z.enum(["FIXED", "AUTO"]).optional().describe("Sizing along main axis — FIXED holds the frame size, AUTO hugs children (default AUTO)"),
+    counterAxisSizingMode: z.enum(["FIXED", "AUTO"]).optional().describe("Sizing along cross axis — FIXED holds the frame size, AUTO hugs children (default AUTO)"),
   },
   async (params) => {
     try { return ok(await sendCommandToFigma("set_auto_layout", params)); }
@@ -746,6 +748,164 @@ server.tool(
   async (params) => {
     try { return ok(await sendCommandToFigma("batch_set_properties", params)); }
     catch (e) { return err("batch_set_properties", e); }
+  }
+);
+
+// ── Trifecta: effects, blend modes, image fill ───────────────────────────────
+
+const EffectColor = z.object({ r: z.number(), g: z.number(), b: z.number(), a: z.number().optional() });
+
+server.tool(
+  "set_effect",
+  "Apply effects (drop shadow, inner shadow, layer blur, background blur) to a node. Replaces existing effects.",
+  {
+    ...NodeId,
+    effects: z.array(z.object({
+      type: z.enum(["DROP_SHADOW", "INNER_SHADOW", "LAYER_BLUR", "BACKGROUND_BLUR"]),
+      color: EffectColor.optional().describe("Shadow color with alpha (shadow types only)"),
+      offset: z.object({ x: z.number(), y: z.number() }).optional().describe("Shadow offset in px (shadow types only, default {x:0, y:4})"),
+      blur: z.number().min(0).optional().describe("Blur radius in px (default 4)"),
+      spread: z.number().optional().describe("Shadow spread in px (shadow types only, default 0)"),
+      visible: z.boolean().optional().default(true),
+    })).min(1).describe("One or more effects to apply"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_effect", params)); }
+    catch (e) { return err("set_effect", e); }
+  }
+);
+
+server.tool(
+  "set_blend_mode",
+  "Set the blend mode of a node layer.",
+  {
+    ...NodeId,
+    mode: z.enum([
+      "NORMAL", "MULTIPLY", "SCREEN", "OVERLAY", "DARKEN", "LIGHTEN",
+      "COLOR_DODGE", "COLOR_BURN", "HARD_LIGHT", "SOFT_LIGHT", "DIFFERENCE",
+      "EXCLUSION", "HUE", "SATURATION", "COLOR", "LUMINOSITY",
+    ]).describe("Figma blend mode"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_blend_mode", params)); }
+    catch (e) { return err("set_blend_mode", e); }
+  }
+);
+
+server.tool(
+  "set_image_fill",
+  "Set a node's fill to a base64-encoded image. Use with image generation APIs (Replicate, fal.ai) to place rendered imagery directly on canvas.",
+  {
+    ...NodeId,
+    base64: z.string().describe("Base64-encoded image data (PNG, JPEG, or WebP)"),
+    mimeType: z.enum(["image/png", "image/jpeg", "image/webp"]).optional().default("image/png"),
+    scaleMode: z.enum(["FILL", "FIT", "CROP", "TILE"]).optional().default("FILL").describe("How the image is scaled within the node bounds"),
+    opacity: z.number().min(0).max(1).optional().default(1),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_image_fill", params)); }
+    catch (e) { return err("set_image_fill", e); }
+  }
+);
+
+// ── W-004–W-009 Wishlist ─────────────────────────────────────────────────────
+
+server.tool(
+  "boolean_operation",
+  "Perform a boolean operation (union, subtract, intersect, exclude) on 2 or more vector nodes.",
+  {
+    nodeIds: z.array(z.string()).min(2).describe("IDs of nodes to combine (order matters for subtract)"),
+    operation: z.enum(["UNION", "SUBTRACT", "INTERSECT", "EXCLUDE"]),
+    name: z.string().optional().describe("Name for the resulting node"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("boolean_operation", params)); }
+    catch (e) { return err("boolean_operation", e); }
+  }
+);
+
+server.tool(
+  "set_layout_grid",
+  "Apply column, row, or uniform grid guides to a frame.",
+  {
+    ...NodeId,
+    grids: z.array(z.object({
+      pattern: z.enum(["COLUMNS", "ROWS", "GRID"]).default("COLUMNS"),
+      count: z.number().int().positive().optional().describe("Number of columns/rows (COLUMNS/ROWS only)"),
+      gutterSize: z.number().min(0).optional().describe("Gap between columns/rows in px"),
+      sectionSize: z.number().positive().optional().describe("Cell size in px (GRID pattern)"),
+      offset: z.number().optional().describe("Margin from edge in px"),
+      alignment: z.enum(["MIN", "CENTER", "MAX", "STRETCH"]).optional().default("STRETCH"),
+      color: z.object({ r: z.number(), g: z.number(), b: z.number(), a: z.number().optional() }).optional(),
+      visible: z.boolean().optional().default(true),
+    })).min(1),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_layout_grid", params)); }
+    catch (e) { return err("set_layout_grid", e); }
+  }
+);
+
+server.tool(
+  "register_node",
+  "Save a named alias for a node ID, persisted in the Figma document. Use resolve_node to retrieve it later.",
+  {
+    alias: z.string().describe("Semantic name, e.g. 'background', 'hero-frame'"),
+    nodeId: z.string().describe("Node ID to associate with the alias"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("register_node", params)); }
+    catch (e) { return err("register_node", e); }
+  }
+);
+
+server.tool(
+  "resolve_node",
+  "Look up a node ID by its registered alias. Returns the node ID previously saved with register_node.",
+  {
+    alias: z.string().describe("The alias to look up"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("resolve_node", params)); }
+    catch (e) { return err("resolve_node", e); }
+  }
+);
+
+server.tool(
+  "screenshot_current_page",
+  "Export the current Figma page as a base64-encoded PNG. Useful for visual verification of the canvas state.",
+  {
+    scale: z.number().positive().optional().default(1).describe("Pixel scale (1 = 1×, 2 = 2×)"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("screenshot_current_page", params)); }
+    catch (e) { return err("screenshot_current_page", e); }
+  }
+);
+
+server.tool(
+  "get_library_components",
+  "List components available for use. Returns local document components. Filter by name with optional query.",
+  {
+    query: z.string().optional().describe("Filter by component name (case-insensitive contains)"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("get_library_components", params)); }
+    catch (e) { return err("get_library_components", e); }
+  }
+);
+
+server.tool(
+  "create_mask",
+  "Apply a clip mask — maskNode defines the shape, targetNode is clipped to it. Both nodes are grouped.",
+  {
+    maskNodeId: z.string().describe("ID of the node to use as the mask shape (bottom layer)"),
+    targetNodeId: z.string().describe("ID of the node to be masked (top layer)"),
+    name: z.string().optional().describe("Name for the resulting group"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("create_mask", params)); }
+    catch (e) { return err("create_mask", e); }
   }
 );
 

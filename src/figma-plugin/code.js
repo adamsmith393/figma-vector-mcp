@@ -208,6 +208,12 @@
         return cloneNode(params);
       case "set_opacity":
         return setOpacity(params);
+      case "set_effect":
+        return setEffect(params);
+      case "set_blend_mode":
+        return setBlendMode(params);
+      case "set_image_fill":
+        return setImageFill(params);
       case "group_nodes":
         return groupNodes(params);
       case "ungroup_nodes":
@@ -236,6 +242,21 @@
         return getPageList();
       case "switch_page":
         return switchPage(params);
+      // ── Wishlist tools ──
+      case "boolean_operation":
+        return booleanOperation(params);
+      case "set_layout_grid":
+        return setLayoutGrid(params);
+      case "register_node":
+        return registerNode(params);
+      case "resolve_node":
+        return resolveNode(params);
+      case "screenshot_current_page":
+        return screenshotCurrentPage(params);
+      case "get_library_components":
+        return getLibraryComponents(params);
+      case "create_mask":
+        return createMask(params);
       // ── Styles ──
       case "get_styles":
         return getStyles();
@@ -450,6 +471,8 @@
     var primaryAxisAlign = params.primaryAxisAlign || "MIN";
     var counterAxisAlign = params.counterAxisAlign || "MIN";
     var wrap = params.wrap || false;
+    var primaryAxisSizingMode = params.primaryAxisSizingMode || null;
+    var counterAxisSizingMode = params.counterAxisSizingMode || null;
     var node = await figma.getNodeByIdAsync(nodeId);
     if (!node) throw new Error("Node " + nodeId + " not found");
     if (node.type !== "FRAME") throw new Error("set_auto_layout only works on frames (type FRAME, got " + node.type + ")");
@@ -462,6 +485,8 @@
     node.primaryAxisAlignItems = primaryAxisAlign;
     node.counterAxisAlignItems = counterAxisAlign;
     node.layoutWrap = wrap ? "WRAP" : "NO_WRAP";
+    if (primaryAxisSizingMode) node.primaryAxisSizingMode = primaryAxisSizingMode;
+    if (counterAxisSizingMode) node.counterAxisSizingMode = counterAxisSizingMode;
     if (padding != null) {
       if (typeof padding === "number") {
         node.paddingTop = padding;
@@ -616,6 +641,58 @@
     node.opacity = Math.max(0, Math.min(1, opacity));
     return nodeInfo(node);
   }
+  async function setEffect(params) {
+    var nodeId = params.nodeId;
+    var effects = params.effects;
+    if (!Array.isArray(effects)) throw new Error("effects must be an array");
+    var node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) throw new Error("Node " + nodeId + " not found");
+    if (!("effects" in node)) throw new Error("Node " + nodeId + " does not support effects");
+    node.effects = effects.map(function(e) {
+      var base = {
+        type: e.type,
+        visible: e.visible !== false,
+        radius: e.blur != null ? e.blur : 4
+      };
+      if (e.type === "DROP_SHADOW" || e.type === "INNER_SHADOW") {
+        var c = e.color || { r: 0, g: 0, b: 0, a: 0.25 };
+        base.color = { r: c.r, g: c.g, b: c.b, a: c.a != null ? c.a : 0.25 };
+        base.offset = e.offset || { x: 0, y: 4 };
+        base.spread = e.spread != null ? e.spread : 0;
+        base.blendMode = "NORMAL";
+      }
+      return base;
+    });
+    return nodeInfo(node);
+  }
+  async function setBlendMode(params) {
+    var node = await figma.getNodeByIdAsync(params.nodeId);
+    if (!node) throw new Error("Node " + params.nodeId + " not found");
+    if (!("blendMode" in node)) throw new Error("Node " + params.nodeId + " does not support blend modes");
+    node.blendMode = params.mode;
+    return nodeInfo(node);
+  }
+  async function setImageFill(params) {
+    var node = await figma.getNodeByIdAsync(params.nodeId);
+    if (!node) throw new Error("Node " + params.nodeId + " not found");
+    if (!("fills" in node)) throw new Error("Node " + params.nodeId + " does not support fills");
+    var b64 = params.base64;
+    var binary = atob(b64);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    var image = figma.createImage(bytes);
+    var scaleMode = params.scaleMode || "FILL";
+    var opacity = params.opacity != null ? params.opacity : 1;
+    node.fills = [{
+      type: "IMAGE",
+      imageHash: image.hash,
+      scaleMode,
+      opacity
+    }];
+    return nodeInfo(node);
+  }
   async function groupNodes(params) {
     const { nodeIds, name, parentId } = params;
     if (!nodeIds || !Array.isArray(nodeIds) || nodeIds.length < 1) throw new Error("nodeIds must be a non-empty array");
@@ -640,13 +717,45 @@
     selectAndFocus(results);
     return { ungrouped: results.map(nodeInfo) };
   }
+  function resolveBatchRefs(params, results) {
+    if (!params || typeof params !== "object") return params;
+    var resolved = {};
+    var keys = Object.keys(params);
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i];
+      var val = params[key];
+      if (typeof val === "string") {
+        if (val === "$prev") {
+          var last = results.length > 0 ? results[results.length - 1] : null;
+          val = last && last.result != null ? last.result : val;
+        } else if (val === "$prev.id") {
+          var lastR = results.length > 0 ? results[results.length - 1] : null;
+          val = lastR && lastR.result && lastR.result.id != null ? lastR.result.id : val;
+        } else {
+          var m = val.match(/^\$results\.(\d+)\.(.+)$/);
+          if (m) {
+            var idx = parseInt(m[1], 10);
+            var field = m[2];
+            if (idx < results.length && results[idx].result != null) {
+              val = results[idx].result[field] !== void 0 ? results[idx].result[field] : val;
+            }
+          }
+        }
+      } else if (val && typeof val === "object" && !Array.isArray(val)) {
+        val = resolveBatchRefs(val, results);
+      }
+      resolved[key] = val;
+    }
+    return resolved;
+  }
   async function createBatch(params) {
     const { commands } = params;
     if (!commands || !Array.isArray(commands)) throw new Error("commands must be an array");
     const results = [];
     for (const cmd of commands) {
       try {
-        const result = await handleCommand(cmd.command, cmd.params);
+        const resolvedParams = resolveBatchRefs(cmd.params || {}, results);
+        const result = await handleCommand(cmd.command, resolvedParams);
         results.push({ command: cmd.command, success: true, result });
       } catch (err) {
         results.push({ command: cmd.command, success: false, error: err.message || String(err) });
@@ -755,10 +864,10 @@
         return p.id === params.pageId;
       });
       if (!page) throw new Error("Page not found: " + params.pageId);
-      await page.loadAsync();
     } else {
       page = figma.currentPage;
     }
+    await page.loadAsync();
     var results = [];
     function walk(node) {
       var nameMatch = !query || node.name.toLowerCase().indexOf(query) !== -1;
@@ -835,6 +944,116 @@
       }
     }
     return { results };
+  }
+  async function booleanOperation(params) {
+    var nodeIds = params.nodeIds;
+    var operation = params.operation;
+    var name = params.name;
+    if (!Array.isArray(nodeIds) || nodeIds.length < 2) {
+      throw new Error("nodeIds must be an array of at least 2 node IDs");
+    }
+    var nodes = [];
+    for (var i = 0; i < nodeIds.length; i++) {
+      var n = await figma.getNodeByIdAsync(nodeIds[i]);
+      if (!n) throw new Error("Node not found: " + nodeIds[i]);
+      nodes.push(n);
+    }
+    var result;
+    if (operation === "UNION") result = figma.union(nodes, nodes[0].parent);
+    else if (operation === "SUBTRACT") result = figma.subtract(nodes, nodes[0].parent);
+    else if (operation === "INTERSECT") result = figma.intersect(nodes, nodes[0].parent);
+    else if (operation === "EXCLUDE") result = figma.exclude(nodes, nodes[0].parent);
+    else throw new Error("Unknown boolean operation: " + operation);
+    if (name) result.name = name;
+    selectAndFocus([result]);
+    return nodeInfo(result);
+  }
+  async function setLayoutGrid(params) {
+    var node = await figma.getNodeByIdAsync(params.nodeId);
+    if (!node) throw new Error("Node " + params.nodeId + " not found");
+    if (!("layoutGrids" in node)) throw new Error("Node does not support layout grids");
+    var grids = params.grids;
+    if (!Array.isArray(grids)) throw new Error("grids must be an array");
+    node.layoutGrids = grids.map(function(g) {
+      var grid = {
+        pattern: g.pattern || "COLUMNS",
+        visible: g.visible !== false,
+        color: g.color ? { r: g.color.r, g: g.color.g, b: g.color.b, a: g.color.a != null ? g.color.a : 0.1 } : { r: 0.6, g: 0.6, b: 1, a: 0.1 }
+      };
+      if (g.pattern === "GRID") {
+        grid.sectionSize = g.sectionSize != null ? g.sectionSize : 8;
+      } else {
+        grid.count = g.count != null ? g.count : 12;
+        grid.gutterSize = g.gutterSize != null ? g.gutterSize : 16;
+        grid.offset = g.offset != null ? g.offset : 0;
+        grid.alignment = g.alignment || "STRETCH";
+        if (g.sectionSize != null) grid.sectionSize = g.sectionSize;
+      }
+      return grid;
+    });
+    return nodeInfo(node);
+  }
+  async function registerNode(params) {
+    var alias = params.alias;
+    var nodeId = params.nodeId;
+    if (!alias || !nodeId) throw new Error("alias and nodeId are required");
+    var key = "node-registry-" + figma.root.id;
+    var raw = await figma.clientStorage.getAsync(key);
+    var registry = raw ? JSON.parse(raw) : {};
+    registry[alias] = nodeId;
+    await figma.clientStorage.setAsync(key, JSON.stringify(registry));
+    return { alias, nodeId, registered: true };
+  }
+  async function resolveNode(params) {
+    var alias = params.alias;
+    if (!alias) throw new Error("alias is required");
+    var key = "node-registry-" + figma.root.id;
+    var raw = await figma.clientStorage.getAsync(key);
+    var registry = raw ? JSON.parse(raw) : {};
+    if (!registry[alias]) throw new Error('Alias not found: "' + alias + '". Use register_node to create it.');
+    return { alias, nodeId: registry[alias] };
+  }
+  async function screenshotCurrentPage(params) {
+    var scale = params && params.scale != null ? params.scale : 1;
+    var page = figma.currentPage;
+    await page.loadAsync();
+    if (page.children.length === 0) return { base64: "", note: "Page is empty" };
+    var bytes = await page.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } });
+    var CHUNK = 8192;
+    var result = "";
+    for (var i = 0; i < bytes.length; i += CHUNK) {
+      var chunk = bytes.subarray(i, i + CHUNK);
+      result += String.fromCharCode.apply(null, chunk);
+    }
+    return { base64: btoa(result), scale };
+  }
+  async function getLibraryComponents(params) {
+    var query = params.query ? params.query.toLowerCase() : null;
+    var local = figma.root.findAllWithCriteria({ types: ["COMPONENT"] });
+    var filtered = query ? local.filter(function(c) {
+      return c.name.toLowerCase().indexOf(query) !== -1;
+    }) : local;
+    return {
+      components: filtered.map(function(c) {
+        return { id: c.id, name: c.name, key: c.key || null, description: c.description || "" };
+      }),
+      note: "Returns local components only. Team library access requires additional manifest permissions."
+    };
+  }
+  async function createMask(params) {
+    var maskNode = await figma.getNodeByIdAsync(params.maskNodeId);
+    if (!maskNode) throw new Error("Mask node not found: " + params.maskNodeId);
+    var targetNode = await figma.getNodeByIdAsync(params.targetNodeId);
+    if (!targetNode) throw new Error("Target node not found: " + params.targetNodeId);
+    var parent = maskNode.parent;
+    if (!parent) throw new Error("Mask node has no parent");
+    var group = figma.group([maskNode, targetNode], parent);
+    group.insertChild(0, maskNode);
+    group.insertChild(1, targetNode);
+    maskNode.isMask = true;
+    group.name = params.name || maskNode.name + " mask";
+    selectAndFocus([group]);
+    return nodeInfo(group);
   }
   async function getStyles() {
     const paintStyles = (await figma.getLocalPaintStylesAsync()).map((s) => ({
