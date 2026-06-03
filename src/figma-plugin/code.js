@@ -588,12 +588,16 @@
     };
   }
   async function exportNodeAsSvg(params) {
-    const { nodeId } = params;
-    const node = await figma.getNodeByIdAsync(nodeId);
-    if (!node) throw new Error(`Node ${nodeId} not found`);
-    if (!("exportAsync" in node)) throw new Error(`Node ${nodeId} cannot be exported`);
-    const bytes = await node.exportAsync({ format: "SVG" });
-    const svg = new TextDecoder().decode(bytes);
+    var nodeId = params.nodeId;
+    var node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) throw new Error("Node " + nodeId + " not found");
+    if (!("exportAsync" in node)) throw new Error("Node " + nodeId + " cannot be exported");
+    var bytes = await node.exportAsync({ format: "SVG" });
+    var svg = "";
+    var chunkSize = 8192;
+    for (var i = 0; i < bytes.length; i += chunkSize) {
+      svg += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+    }
     return { svg, nodeId };
   }
   async function exportNodeAsPng(params) {

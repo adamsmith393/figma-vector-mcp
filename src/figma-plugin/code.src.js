@@ -678,13 +678,20 @@ async function getComponents() {
 // ─── Export ──────────────────────────────────────────────────────────────────
 
 async function exportNodeAsSvg(params) {
-  const { nodeId } = params;
-  const node = await figma.getNodeByIdAsync(nodeId);
-  if (!node) throw new Error(`Node ${nodeId} not found`);
-  if (!('exportAsync' in node)) throw new Error(`Node ${nodeId} cannot be exported`);
-  const bytes = await node.exportAsync({ format: 'SVG' });
-  const svg = new TextDecoder().decode(bytes);
-  return { svg, nodeId };
+  var nodeId = params.nodeId;
+  var node = await figma.getNodeByIdAsync(nodeId);
+  if (!node) throw new Error('Node ' + nodeId + ' not found');
+  if (!('exportAsync' in node)) throw new Error('Node ' + nodeId + ' cannot be exported');
+  var bytes = await node.exportAsync({ format: 'SVG' });
+  // TextDecoder is not available in the Figma plugin sandbox (INC-005).
+  // SVG output from Figma is ASCII-safe (special chars are entity-escaped),
+  // so chunked String.fromCharCode is a correct and safe replacement.
+  var svg = '';
+  var chunkSize = 8192;
+  for (var i = 0; i < bytes.length; i += chunkSize) {
+    svg += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+  }
+  return { svg: svg, nodeId: nodeId };
 }
 
 async function exportNodeAsPng(params) {
