@@ -221,9 +221,13 @@ async function handleCommand(command, params) {
 
     // ── Batch ──
     case 'create_batch':            return createBatch(params);
+    case 'batch_set_properties':    return batchSetProperties(params);
 
     // ── Document / selection ──
     case 'get_document_info':       return getDocumentInfo();
+    case 'find_nodes':              return findNodes(params);
+    case 'create_page':             return createPage(params);
+    case 'duplicate_frame_to_page': return duplicateFrameToPage(params);
     case 'get_selection':           return getSelection();
     case 'get_node_info':           return getNodeInfo(params);
     case 'set_focus':               return setFocus(params);
@@ -723,18 +727,57 @@ async function getSelection() {
 }
 
 async function getNodeInfo(params) {
-  const nodeId = params.nodeId;
-  const node = await figma.getNodeByIdAsync(nodeId);
+  var nodeId = params.nodeId;
+  var node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error('Node ' + nodeId + ' not found');
-  return Object.assign({}, nodeInfo(node), {
-    x: 'x' in node ? node.x : undefined,
-    y: 'y' in node ? node.y : undefined,
-    width: 'width' in node ? node.width : undefined,
-    height: 'height' in node ? node.height : undefined,
+
+  var info = Object.assign({}, nodeInfo(node), {
+    x:       'x' in node ? node.x : undefined,
+    y:       'y' in node ? node.y : undefined,
+    width:   'width' in node ? node.width : undefined,
+    height:  'height' in node ? node.height : undefined,
     opacity: 'opacity' in node ? node.opacity : undefined,
     visible: 'visible' in node ? node.visible : undefined,
+    locked:  'locked' in node ? node.locked : undefined,
     children: 'children' in node ? node.children.map(nodeInfo) : undefined,
   });
+
+  // Fills & strokes
+  if ('fills' in node && node.fills !== figma.mixed) info.fills = node.fills;
+  if ('strokes' in node) info.strokes = node.strokes;
+  if ('strokeWeight' in node) info.strokeWeight = node.strokeWeight;
+  if ('strokeAlign' in node) info.strokeAlign = node.strokeAlign;
+  if ('dashPattern' in node) info.dashPattern = node.dashPattern;
+
+  // Corner radius
+  if ('cornerRadius' in node) info.cornerRadius = node.cornerRadius;
+
+  // Constraints
+  if ('constraints' in node) info.constraints = node.constraints;
+
+  // Auto-layout (frames)
+  if ('layoutMode' in node) {
+    info.layoutMode = node.layoutMode;
+    info.itemSpacing = node.itemSpacing;
+    info.paddingTop = node.paddingTop;
+    info.paddingRight = node.paddingRight;
+    info.paddingBottom = node.paddingBottom;
+    info.paddingLeft = node.paddingLeft;
+    info.primaryAxisAlignItems = node.primaryAxisAlignItems;
+    info.counterAxisAlignItems = node.counterAxisAlignItems;
+  }
+
+  // Text properties
+  if (node.type === 'TEXT') {
+    info.characters = node.characters;
+    info.fontSize = node.fontSize !== figma.mixed ? node.fontSize : 'mixed';
+    info.fontName = node.fontName !== figma.mixed ? node.fontName : 'mixed';
+    info.textAlignHorizontal = node.textAlignHorizontal;
+    info.letterSpacing = node.letterSpacing !== figma.mixed ? node.letterSpacing : 'mixed';
+    info.lineHeight = node.lineHeight !== figma.mixed ? node.lineHeight : 'mixed';
+  }
+
+  return info;
 }
 
 async function setFocus(params) {
@@ -765,6 +808,110 @@ async function switchPage(params) {
   figma.currentPage = page;
   await figma.currentPage.loadAsync();
   return { id: page.id, name: page.name };
+}
+
+// ─── P3 Agent Quality-of-Life ────────────────────────────────────────────────
+
+async function findNodes(params) {
+  var query = params.query ? params.query.toLowerCase() : null;
+  var types = params.type
+    ? (Array.isArray(params.type) ? params.type : [params.type])
+    : null;
+  var recursive = params.recursive !== false; // default true
+
+  var page;
+  if (params.pageId) {
+    page = figma.root.children.find(function(p) { return p.id === params.pageId; });
+    if (!page) throw new Error('Page not found: ' + params.pageId);
+    await page.loadAsync();
+  } else {
+    page = figma.currentPage;
+  }
+
+  var results = [];
+  function walk(node) {
+    var nameMatch = !query || node.name.toLowerCase().indexOf(query) !== -1;
+    var typeMatch = !types || types.indexOf(node.type) !== -1;
+    if (nameMatch && typeMatch) {
+      results.push({
+        id: node.id,
+        name: node.name,
+        type: node.type,
+        x: 'x' in node ? node.x : 0,
+        y: 'y' in node ? node.y : 0,
+        width: 'width' in node ? node.width : 0,
+        height: 'height' in node ? node.height : 0,
+      });
+    }
+    if (recursive && 'children' in node) {
+      node.children.forEach(walk);
+    }
+  }
+  page.children.forEach(walk);
+  return { nodes: results };
+}
+
+async function createPage(params) {
+  var name = params.name || 'New Page';
+  var page = figma.createPage();
+  page.name = name;
+  return { id: page.id, name: page.name };
+}
+
+async function duplicateFrameToPage(params) {
+  var node = await figma.getNodeByIdAsync(params.nodeId);
+  if (!node) throw new Error('Node not found: ' + params.nodeId);
+
+  var targetPage = figma.root.children.find(function(p) { return p.id === params.targetPageId; });
+  if (!targetPage) throw new Error('Target page not found: ' + params.targetPageId);
+
+  var clone = node.clone();
+  targetPage.appendChild(clone);
+
+  if (params.x !== undefined) clone.x = params.x;
+  if (params.y !== undefined) clone.y = params.y;
+
+  return { id: clone.id, name: clone.name, pageId: targetPage.id, pageName: targetPage.name };
+}
+
+async function batchSetProperties(params) {
+  var operations = params.operations;
+  if (!Array.isArray(operations)) throw new Error('operations must be an array');
+
+  var results = [];
+  for (var i = 0; i < operations.length; i++) {
+    var op = operations[i];
+    try {
+      var node = await figma.getNodeByIdAsync(op.nodeId);
+      if (!node) throw new Error('Node not found: ' + op.nodeId);
+
+      if (op.fillColor !== undefined && 'fills' in node) {
+        var fc = op.fillColor;
+        node.fills = [{ type: 'SOLID', color: { r: fc.r, g: fc.g, b: fc.b }, opacity: fc.a !== undefined ? fc.a : 1 }];
+      }
+      if (op.strokeColor !== undefined && 'strokes' in node) {
+        var sc = op.strokeColor;
+        node.strokes = [{ type: 'SOLID', color: { r: sc.r, g: sc.g, b: sc.b }, opacity: sc.a !== undefined ? sc.a : 1 }];
+      }
+      if (op.opacity !== undefined && 'opacity' in node) {
+        node.opacity = op.opacity;
+      }
+      if (op.x !== undefined && 'x' in node) node.x = op.x;
+      if (op.y !== undefined && 'y' in node) node.y = op.y;
+      if (op.width !== undefined && op.height !== undefined && 'resize' in node) {
+        node.resize(op.width, op.height);
+      } else if (op.width !== undefined && 'resize' in node) {
+        node.resize(op.width, node.height);
+      } else if (op.height !== undefined && 'resize' in node) {
+        node.resize(node.width, op.height);
+      }
+
+      results.push({ nodeId: op.nodeId, success: true });
+    } catch (e) {
+      results.push({ nodeId: op.nodeId, success: false, error: e.message });
+    }
+  }
+  return { results: results };
 }
 
 // ─── Styles ──────────────────────────────────────────────────────────────────

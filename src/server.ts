@@ -105,6 +105,14 @@ async function joinChannel(channel: string): Promise<void> {
 
 // ─── Command sender ───────────────────────────────────────────────────────────
 
+// Per-tool timeout overrides (ms). Falls back to TIMEOUT_MS global default.
+const TOOL_TIMEOUTS: Record<string, number> = {
+  health_check:       3_000,
+  export_node_as_png: 30_000,
+  export_node_as_svg: 15_000,
+  create_batch:       60_000,
+};
+
 function sendCommandToFigma(command: string, params: Record<string, unknown> = {}): Promise<unknown> {
   return new Promise((resolve, reject) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -118,6 +126,7 @@ function sendCommandToFigma(command: string, params: Record<string, unknown> = {
     }
 
     const id = uuidv4();
+    const timeoutMs = TOOL_TIMEOUTS[command] ?? TIMEOUT_MS;
 
     const payload = isJoin
       ? { id, type: "join", channel: (params as any).channel }
@@ -126,9 +135,9 @@ function sendCommandToFigma(command: string, params: Record<string, unknown> = {
     const timeout = setTimeout(() => {
       if (pendingRequests.has(id)) {
         pendingRequests.delete(id);
-        reject(new Error(`Request timed out after ${TIMEOUT_MS}ms (command: ${command})`));
+        reject(new Error(`Request timed out after ${timeoutMs}ms (command: ${command})`));
       }
-    }, TIMEOUT_MS);
+    }, timeoutMs);
 
     pendingRequests.set(id, { resolve, reject, timeout });
     ws.send(JSON.stringify(payload));
@@ -659,6 +668,69 @@ server.tool(
   async (params) => {
     try { return ok(await sendCommandToFigma("export_node_as_png", params)); }
     catch (e) { return err("export_node_as_png", e); }
+  }
+);
+
+// ── P3 Agent Quality-of-Life ────────────────────────────────────────────────
+
+server.tool(
+  "find_nodes",
+  "Search for nodes by name (case-insensitive contains) and/or type. Scoped to a page (defaults to current page). Recursive by default.",
+  {
+    query: z.string().optional().describe("Name substring to search for (case-insensitive)"),
+    type: z.union([z.string(), z.array(z.string())]).optional().describe("Node type(s) to filter by, e.g. 'FRAME', ['TEXT','RECTANGLE']"),
+    pageId: z.string().optional().describe("Page ID to search in (defaults to current page)"),
+    recursive: z.boolean().optional().default(true).describe("Search nested children (default true)"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("find_nodes", params)); }
+    catch (e) { return err("find_nodes", e); }
+  }
+);
+
+server.tool(
+  "create_page",
+  "Create a new page in the Figma document.",
+  { name: z.string().describe("Name of the new page") },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("create_page", params)); }
+    catch (e) { return err("create_page", e); }
+  }
+);
+
+server.tool(
+  "duplicate_frame_to_page",
+  "Copy a node to a target page at an optional position.",
+  {
+    ...NodeId,
+    targetPageId: z.string().describe("ID of the page to copy the node to"),
+    x: z.number().optional().describe("X position on target page"),
+    y: z.number().optional().describe("Y position on target page"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("duplicate_frame_to_page", params)); }
+    catch (e) { return err("duplicate_frame_to_page", e); }
+  }
+);
+
+server.tool(
+  "batch_set_properties",
+  "Update fill color, stroke color, opacity, position, and/or size on multiple nodes in a single round-trip.",
+  {
+    operations: z.array(z.object({
+      nodeId: z.string().describe("ID of the node to update"),
+      fillColor: z.object({ r: z.number(), g: z.number(), b: z.number(), a: z.number().optional() }).optional(),
+      strokeColor: z.object({ r: z.number(), g: z.number(), b: z.number(), a: z.number().optional() }).optional(),
+      opacity: z.number().min(0).max(1).optional(),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      width: z.number().positive().optional(),
+      height: z.number().positive().optional(),
+    })).min(1).describe("Array of per-node property updates"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("batch_set_properties", params)); }
+    catch (e) { return err("batch_set_properties", e); }
   }
 );
 
