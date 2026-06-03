@@ -1,10 +1,12 @@
 # Figma Vector MCP
 
-A Figma plugin + MCP server that lets Claude (or any MCP client) create and manipulate fully-editable vector nodes on the Figma canvas — paths, shapes, gradients, text, and more — via a local WebSocket relay.
+A Figma plugin + MCP server that lets Claude (or any MCP client) create and manipulate fully-editable vector nodes on the Figma canvas — paths, shapes, gradients, text, effects, image fills, and more — via a local WebSocket relay.
+
+**Version 0.2.0** — 40 tools across creation, styling, layout, components, effects, pages, and export.
 
 ## Why This Exists
 
-[cursor-talk-to-figma-mcp](https://github.com/sonnylazuardi/cursor-talk-to-figma-mcp) is great for reading Figma state and creating basic primitives, but it has no vector path creation tools. This plugin fills that gap:
+[cursor-talk-to-figma-mcp](https://github.com/sonnylazuardi/cursor-talk-to-figma-mcp) is great for reading Figma state and creating basic primitives, but it has no vector path creation, gradient, effects, or compositing tools. This plugin fills that gap:
 
 | Capability | cursor-talk-to-figma-mcp | figma-vector-mcp |
 |---|---|---|
@@ -12,12 +14,20 @@ A Figma plugin + MCP server that lets Claude (or any MCP client) create and mani
 | Create from SVG string | ❌ | ✅ |
 | Create from path `d` string | ❌ | ✅ |
 | Create polyline / polygon | ❌ | ✅ |
-| Gradient fills (linear + radial) | ❌ | ✅ |
-| Export node as SVG | ❌ | ✅ |
+| Gradient fills (linear, radial, angular, diamond) | ❌ | ✅ |
+| Image fills (base64 → canvas) | ❌ | ✅ |
+| Effects (shadow, blur) | ❌ | ✅ |
+| Blend modes | ❌ | ✅ |
+| Boolean operations (union, subtract, etc.) | ❌ | ✅ |
+| Auto-layout | ❌ | ✅ |
+| Components + instances | ❌ | ✅ |
+| Font discovery | ❌ | ✅ |
+| Node search | ❌ | ✅ |
+| Multi-page management | ❌ | ✅ |
+| Named node registry | ❌ | ✅ |
 | Batch commands (single round-trip) | ❌ | ✅ |
-| Auto-reconnect + channel persistence | ❌ | ✅ |
-| Multi-page support | ❌ | ✅ |
-| Get / apply document styles | ❌ | ✅ |
+| Auto-reconnect + command queue | ❌ | ✅ |
+| Export SVG + PNG | ❌ | ✅ |
 
 ---
 
@@ -39,6 +49,52 @@ The socket relay runs locally. The Figma plugin connects and joins a named chann
 
 ---
 
+## AI Agent Quickstart
+
+For AI agents (Claude Code, Cursor, etc.) — the recommended call sequence to start any session:
+
+```
+1. health_check                    → confirm plugin is connected
+2. get_document_info               → get page IDs, current page, top-level nodes
+3. get_available_fonts             → discover loadable fonts before create_text
+4. get_styles                      → load brand colours/text styles if available
+```
+
+**Color convention:** All RGB values are **0–1** throughout (matching Figma's internal format). `r: 1, g: 0, b: 0` = red. Never use 0–255.
+
+**Gradient workflow:**
+```
+1. create_frame({ width, height })          → get frameId
+2. set_gradient_fill({ nodeId: frameId, type: "LINEAR", angle: 135,
+     stops: [{ color: { r:0.2, g:0.1, b:0.9 }, position: 0 },
+             { color: { r:0.9, g:0.2, b:0.4 }, position: 1 }] })
+```
+
+**Image fill workflow (with generative AI):**
+```
+1. Generate image via Replicate/fal.ai → get base64 PNG
+2. create_frame({ width: 512, height: 512 })
+3. set_image_fill({ nodeId, base64, scaleMode: "FILL" })
+```
+
+**Batch compositions** — use `$prev.id` to chain commands without extra round-trips:
+```json
+{ "commands": [
+    { "command": "create_frame", "params": { "width": 400, "height": 300, "name": "Card" } },
+    { "command": "set_gradient_fill", "params": { "nodeId": "$prev.id", "type": "LINEAR",
+        "stops": [{"color":{"r":0.1,"g":0.1,"b":0.9},"position":0},
+                  {"color":{"r":0.8,"g":0.2,"b":0.5},"position":1}] } },
+    { "command": "create_text", "params": { "parentId": "$results.0.id",
+        "text": "Hello", "fontSize": 32, "x": 24, "y": 24 } }
+]}
+```
+
+**Known SVG limits:** `figma.createNodeFromSvg()` strips `<defs>`, gradients, filters, masks, and animations. Use `set_gradient_fill` for gradients instead of SVG `<linearGradient>`.
+
+**Reconnection:** If the plugin disconnects, it auto-reconnects with exponential backoff (1s→30s max) and replays queued commands (up to 30s old). No manual intervention needed for short interruptions.
+
+---
+
 ## Setup
 
 ### 1 — Install the plugin
@@ -49,17 +105,11 @@ The socket relay runs locally. The Figma plugin connects and joins a named chann
 
 ### 2 — Start the socket relay
 
-The relay must be running before the MCP server or plugin can communicate.
-
 ```bash
 bun run socket
-# or directly:
-bun run src/socket.ts
 ```
 
-The relay listens on `ws://localhost:3055` by default.
-
-**Auto-start on login (macOS):** Install a launchd plist via the setup script:
+Listens on `ws://localhost:3055`. **Auto-start on login (macOS):**
 
 ```bash
 ./scripts/setup.sh --launchd
@@ -67,69 +117,44 @@ The relay listens on `ws://localhost:3055` by default.
 
 ### 3 — Configure the MCP server
 
-Run the setup script to write the MCP config automatically (detects Claude Code and Cursor):
-
 ```bash
-# Local build (for development)
+# Auto-detect Claude Code / Cursor and write config:
+./scripts/setup.sh
+
+# Local build:
 ./scripts/setup.sh --local
 
-# npm package (after publish)
-./scripts/setup.sh
+# Install git pre-commit sandbox lint hook:
+./scripts/setup.sh --hooks
 ```
 
-**Manual config for Claude Code** (`~/.claude/settings.json`):
+**Manual config** (`~/.claude/settings.json` or `~/.cursor/mcp.json`):
 
 ```json
 {
   "mcpServers": {
-    "figma-vector-mcp": {
+    "FigmaVectorMCP": {
       "command": "bunx",
       "args": ["figma-vector-mcp@latest"],
-      "env": {
-        "FVMCP_CHANNEL": "figma-vector-mcp"
-      }
+      "env": { "FVMCP_CHANNEL": "figma-vector-mcp" }
     }
   }
 }
-```
-
-**Manual config for Cursor** (`~/.cursor/mcp.json`):
-
-```json
-{
-  "mcpServers": {
-    "figma-vector-mcp": {
-      "command": "bunx",
-      "args": ["figma-vector-mcp@latest"],
-      "env": {
-        "FVMCP_CHANNEL": "figma-vector-mcp"
-      }
-    }
-  }
-}
-```
-
-**Local build** — replace the command with:
-```json
-"command": "node",
-"args": ["/absolute/path/to/WM-Figma-Vecor-MCP/dist/server.js"]
 ```
 
 ### 4 — Connect the plugin
 
 1. Open your Figma file
 2. **Plugins → Development → Figma Vector MCP**
-3. Enter the server URL (`ws://localhost:3055`) → **Connect**
-4. Enter the channel name (`figma-vector-mcp`) → **Join**
+3. Enter server URL (`ws://localhost:3055`) → **Connect**
+4. Enter channel name (`figma-vector-mcp`) → **Join**
 
-The plugin saves your last channel and URL — pre-filled on next open.
+The plugin saves your last URL and channel — pre-filled on next open. **Keep the plugin panel open** during your session — closing it terminates the WebSocket connection.
 
 ### 5 — Verify
 
-Ask Claude to run `health_check`. Expected:
-
-```json
-{ "status": "ok", "plugin": "Figma Vector MCP", "version": "0.1.0", "currentPage": { "id": "...", "name": "Page 1" } }
+```
+health_check → { "status": "ok", "version": "0.2.0", "currentPage": { ... } }
 ```
 
 ---
@@ -138,11 +163,11 @@ Ask Claude to run `health_check`. Expected:
 
 | Variable | Default | Description |
 |---|---|---|
-| `FVMCP_PORT` | `3055` | Port the socket relay listens on |
+| `FVMCP_PORT` | `3055` | Socket relay port |
 | `FVMCP_CHANNEL` | `figma-vector-mcp` | Channel name — must match the plugin |
-| `FVMCP_TIMEOUT_MS` | `10000` | Command timeout in milliseconds |
+| `FVMCP_TIMEOUT_MS` | `10000` | Default command timeout (ms) |
 
-Copy `.env.example` → `.env` to configure locally.
+Per-tool timeout overrides: `health_check` → 3s, `export_node_as_png` → 30s, `export_node_as_svg` → 15s, `create_batch` → 60s.
 
 ---
 
@@ -150,136 +175,159 @@ Copy `.env.example` → `.env` to configure locally.
 
 ### Connection & Health
 
-| Tool | Description | Params |
+| Tool | Description | Key Params |
 |---|---|---|
-| `health_check` | Ping the plugin; confirm connectivity | — |
-| `join_channel` | Join a named channel (if not set via env) | `channel` |
+| `health_check` | Ping plugin; confirm connectivity | — |
+| `join_channel` | Join a named channel | `channel` |
 
 ### Vector Creation
 
-| Tool | Description | Params |
+| Tool | Description | Key Params |
 |---|---|---|
-| `create_vector_from_svg` | Place a fully editable vector from an SVG string. Supports paths, polygons, polylines, circles, groups. | `svg` *(required)*, `x`, `y`, `name`, `parentId` |
-| `create_path` | Create a vector from a single SVG `d` path string | `d` *(required)*, `x`, `y`, `name`, `parentId`, `fillColor`, `strokeColor`, `strokeWeight` |
-| `create_polyline` | Create a vector from `[x, y][]` point pairs | `points` *(required)*, `x`, `y`, `name`, `parentId`, `strokeColor`, `strokeWeight`, `closed` |
+| `create_vector_from_svg` | Place editable vector from SVG string | `svg`, `x`, `y`, `name`, `parentId` |
+| `create_path` | Vector from SVG `d` path string | `d`, `x`, `y`, `fillColor`, `strokeColor`, `strokeWeight` |
+| `create_polyline` | Vector from `[x,y][]` point pairs | `points`, `closed`, `strokeColor`, `strokeWeight` |
 
 ### Primitives
 
-| Tool | Description | Params |
+| Tool | Description | Key Params |
 |---|---|---|
-| `create_frame` | Create a frame (container) | `width`, `height`, `x`, `y`, `name`, `parentId`, `fillColor` |
-| `create_rectangle` | Create a rectangle | `width`, `height`, `x`, `y`, `name`, `parentId`, `fillColor` |
-| `create_ellipse` | Create an ellipse or circle | `width`, `height`, `x`, `y`, `name`, `parentId`, `fillColor` |
-| `create_text` | Create a text node | `text`, `fontSize`, `fontFamily`, `fontStyle`, `x`, `y`, `name`, `parentId`, `fillColor` |
+| `create_frame` | Container frame | `width`, `height`, `x`, `y`, `fillColor` |
+| `create_rectangle` | Rectangle | `width`, `height`, `x`, `y`, `fillColor` |
+| `create_ellipse` | Ellipse / circle | `width`, `height`, `x`, `y`, `fillColor` |
+| `create_text` | Text node | `text`, `fontSize`, `fontFamily`, `fontStyle`, `fillColor` |
+
+### Fills & Colour
+
+| Tool | Description | Key Params |
+|---|---|---|
+| `set_fill_color` | Solid RGBA fill (0–1) | `nodeId`, `r`, `g`, `b`, `a` |
+| `set_gradient_fill` | Gradient fill — LINEAR, RADIAL, ANGULAR, DIAMOND | `nodeId`, `type`, `stops`, `angle`, `center`, `gradientTransform` |
+| `set_image_fill` | Base64 image as fill | `nodeId`, `base64`, `scaleMode`, `opacity` |
+
+### Stroke
+
+| Tool | Description | Key Params |
+|---|---|---|
+| `set_stroke` | Full stroke control | `nodeId`, `color`, `weight`, `position`, `dashPattern`, `lineCap`, `lineJoin` |
+| `set_stroke_color` | Quick stroke colour + weight | `nodeId`, `r`, `g`, `b`, `a`, `weight` |
+
+### Effects & Compositing
+
+| Tool | Description | Key Params |
+|---|---|---|
+| `set_effect` | Drop shadow, inner shadow, blur, background blur | `nodeId`, `effects[]` (type, color, offset, blur, spread) |
+| `set_blend_mode` | Layer blend mode | `nodeId`, `mode` (NORMAL, MULTIPLY, SCREEN, OVERLAY…) |
 
 ### Node Manipulation
 
-| Tool | Description | Params |
+| Tool | Description | Key Params |
 |---|---|---|
-| `set_fill_color` | Set solid RGBA fill | `nodeId`, `r`, `g`, `b`, `a` |
-| `set_gradient_fill` | Set linear or radial gradient fill | `nodeId`, `type` (LINEAR/RADIAL), `stops`, `angle` |
-| `set_stroke_color` | Set stroke color and optional weight | `nodeId`, `r`, `g`, `b`, `a`, `weight` |
-| `set_corner_radius` | Set corner radius | `nodeId`, `radius` |
-| `set_opacity` | Set opacity 0–1 | `nodeId`, `opacity` |
-| `move_node` | Move to canvas position | `nodeId`, `x`, `y` |
+| `set_corner_radius` | Corner radius | `nodeId`, `radius` |
+| `set_opacity` | Opacity 0–1 | `nodeId`, `opacity` |
+| `set_text_style` | Modify text properties | `nodeId`, `fontSize`, `fontFamily`, `fontStyle`, `letterSpacing`, `lineHeight`, `textAlign`, `fillColor` |
+| `move_node` | Reposition | `nodeId`, `x`, `y` |
 | `resize_node` | Resize | `nodeId`, `width`, `height` |
 | `delete_node` | Remove from canvas | `nodeId` |
 | `clone_node` | Duplicate, optionally reposition | `nodeId`, `x`, `y`, `parentId` |
-| `group_nodes` | Group multiple nodes | `nodeIds`, `name`, `parentId` |
+| `group_nodes` | Group nodes | `nodeIds[]`, `name`, `parentId` |
 | `ungroup_nodes` | Ungroup | `nodeId` |
+| `boolean_operation` | Union, subtract, intersect, exclude | `nodeIds[]`, `operation`, `name` |
+| `create_mask` | Clip mask — maskNode clips targetNode | `maskNodeId`, `targetNodeId`, `name` |
 
-### Document & Selection
+### Layout
 
-| Tool | Description | Params |
+| Tool | Description | Key Params |
 |---|---|---|
-| `get_document_info` | Document name, all pages, current page children | — |
-| `get_selection` | Currently selected nodes with bounds | — |
-| `get_node_info` | Full detail for a node: type, bounds, opacity, children | `nodeId` |
-| `set_focus` | Scroll viewport to a node and select it | `nodeId` |
-| `get_page_list` | All pages in the document | — |
-| `switch_page` | Activate a different page | `pageId` or `pageName` |
+| `set_auto_layout` | Enable / configure auto-layout | `nodeId`, `direction`, `spacing`, `padding`, `primaryAxisAlign`, `counterAxisAlign`, `primaryAxisSizingMode`, `counterAxisSizingMode`, `wrap` |
+| `set_layout_grid` | Column / row / grid guides on a frame | `nodeId`, `grids[]` (pattern, count, gutterSize, sectionSize, alignment, color) |
+| `batch_set_properties` | Bulk update fill/stroke/opacity/position/size | `operations[]` (nodeId + any subset of properties) |
 
-### Styles & Components
+### Components
 
-| Tool | Description | Params |
+| Tool | Description | Key Params |
 |---|---|---|
-| `get_styles` | All local paint and text styles (use IDs with `apply_style`) | — |
-| `apply_style` | Apply a document style to a node | `nodeId`, `styleId`, `styleType` |
+| `create_component` | Convert frame/group to component | `nodeId`, `name` |
+| `create_instance` | Place component instance | `componentId`, `x`, `y`, `parentId` |
 | `get_components` | List all local components | — |
+| `get_library_components` | Search local components by name | `query` |
+
+### Document & Pages
+
+| Tool | Description | Key Params |
+|---|---|---|
+| `get_document_info` | Document name, pages, current page children | — |
+| `get_selection` | Currently selected nodes | — |
+| `get_node_info` | Full node detail: fills, strokes, layout, text, constraints | `nodeId` |
+| `set_focus` | Scroll viewport to node and select it | `nodeId` |
+| `find_nodes` | Search by name and/or type | `query`, `type`, `pageId`, `recursive` |
+| `get_page_list` | All pages | — |
+| `switch_page` | Activate a page | `pageId` or `pageName` |
+| `create_page` | Create a new page | `name` |
+| `duplicate_frame_to_page` | Copy node to another page | `nodeId`, `targetPageId`, `x`, `y` |
+
+### Node Registry
+
+| Tool | Description | Key Params |
+|---|---|---|
+| `register_node` | Save named alias for a node ID (persists in document) | `alias`, `nodeId` |
+| `resolve_node` | Look up node ID by alias | `alias` |
+
+### Styles & Fonts
+
+| Tool | Description | Key Params |
+|---|---|---|
+| `get_styles` | All local paint and text styles | — |
+| `apply_style` | Apply document style to node | `nodeId`, `styleId`, `styleType` |
+| `get_available_fonts` | List loadable fonts; filter by name | `query` |
 
 ### Export
 
-| Tool | Description | Params |
+| Tool | Description | Key Params |
 |---|---|---|
-| `export_node_as_svg` | Export node as an SVG string | `nodeId` |
-| `export_node_as_png` | Export as base64-encoded PNG | `nodeId`, `scale` (default 2) |
+| `export_node_as_svg` | Export node as SVG string | `nodeId` |
+| `export_node_as_png` | Export as base64 PNG | `nodeId`, `scale` (default 2) |
+| `screenshot_current_page` | Export full page as base64 PNG | `scale` |
 
 ### Batch
 
-| Tool | Description | Params |
+| Tool | Description | Key Params |
 |---|---|---|
-| `create_batch` | Execute multiple commands in a single round-trip | `commands: [{command, params}]` |
+| `create_batch` | Run multiple commands in one round-trip. Supports `$prev.id` and `$results.N.field` tokens for chaining. | `commands[]` (command, params) |
 
 ---
 
-## Usage Examples
+## Sandbox Compatibility
 
-### Place an SVG icon
+The plugin main thread (`code.js`) runs in Figma's restricted QuickJS sandbox. The UI (`ui.html`) is a normal browser context and is not affected.
 
-```
-Use create_vector_from_svg with this SVG: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10" fill="none" stroke="#000" stroke-width="2"/></svg>
-Position it at x=100, y=100 and name it "Icon"
-```
+Run `bun run lint:plugin` to check `code.src.js` for violations before building. A pre-commit hook can be installed via `./scripts/install-hooks.sh`.
 
-### Apply a gradient
+### Banned in `code.js`
 
-```
-Use set_gradient_fill on node 7:12 with type LINEAR, angle 135,
-stops: [{color: {r:255, g:100, b:0, a:1}, position: 0}, {color: {r:0, g:50, b:255, a:1}, position: 1}]
-```
-
-### Batch: frame + text in one round-trip
-
-```json
-{
-  "commands": [
-    { "command": "create_frame",  "params": { "x": 0, "y": 0, "width": 300, "height": 200, "name": "Card", "fillColor": { "r": 255, "g": 255, "b": 255 } } },
-    { "command": "create_text",   "params": { "x": 24, "y": 24, "text": "Hello world", "fontSize": 20, "name": "Title" } }
-  ]
-}
-```
-
----
-
-## Figma Plugin Sandbox — Compatibility Notes
-
-The plugin main thread (`code.js`) runs in a restricted QuickJS sandbox. The plugin UI (`ui.html`) runs in a normal browser context and is not affected.
-
-### What works ✅
-`async`/`await` · template literals · arrow functions · destructuring · `const`/`let` · `Array.from()` · `Object.assign()` · `figma.clientStorage`
-
-### What does NOT work ❌
-
-| Syntax | Safe replacement |
+| API / Syntax | Safe replacement |
 |---|---|
-| `import` / `export` | Inline all dependencies — no ES modules |
+| `import` / `export` | Inline all deps |
 | `x ?? y` | `(x != null) ? x : y` |
 | `obj?.prop` | `obj && obj.prop` |
-| `{ ...obj }` | `Object.assign({}, obj)` |
-| `[ ...arr ]` | `Array.from(arr)` or `arr.concat([])` |
-| `fn(...arr)` | `fn.apply(null, arr)` |
-| `localStorage` | `figma.clientStorage` (async) |
+| `{ ...obj }` / `[ ...arr ]` | `Object.assign({}, obj)` / `Array.from(arr)` |
+| `localStorage` | `figma.clientStorage` |
+| `TextDecoder` | Chunked `String.fromCharCode` |
+| `fetch()` | Not available in main thread |
+| `figma.getNodeById()` (sync) | `await figma.getNodeByIdAsync()` |
+| `figma.currentPage = x` (sync assign) | `await figma.setCurrentPageAsync(x)` |
+| `figma.getLocalPaintStyles()` (sync) | `await figma.getLocalPaintStylesAsync()` |
+| `figma.getLocalTextStyles()` (sync) | `await figma.getLocalTextStylesAsync()` |
+| `figma.root.findAllWithCriteria()` without page load | `await figma.loadAllPagesAsync()` first |
 
-### SVG compatibility
-
-`figma.createNodeFromSvg()` does not support all SVG features. The plugin pre-sanitises all SVGs via `sanitizeSvg()`:
+### SVG compatibility (`create_vector_from_svg`)
 
 | Feature | Status |
 |---|---|
 | `<rect>`, `<polygon>`, `<polyline>`, `<path>`, `<circle>`, `<ellipse>` | ✅ |
 | `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin` | ✅ |
 | `viewBox`, `width`, `height` | ✅ |
-| `<linearGradient>` / `<radialGradient>` in `<defs>` | ❌ Stripped — use `set_gradient_fill` instead |
+| `<linearGradient>` / `<radialGradient>` in `<defs>` | ❌ Stripped — use `set_gradient_fill` |
 | `<filter>`, `<mask>`, `<pattern>` | ❌ Stripped |
 | `<animate>`, `<animateTransform>` | ❌ Stripped |
 | `<script>`, `<foreignObject>` | ❌ Stripped |
@@ -290,18 +338,20 @@ The plugin main thread (`code.js`) runs in a restricted QuickJS sandbox. The plu
 ## Development
 
 ```bash
-bun install          # install deps
-bun run socket       # start relay on :3055
-bun run src/server.ts  # run MCP server (connects to relay)
-bun run build          # build MCP server → dist/server.js
-bun run build:plugin   # build plugin: code.src.js → code.js (es2017 validated)
+bun install              # install deps
+bun run socket           # start relay on :3055
+bun run build            # build MCP server → dist/server.js
+bun run build:plugin     # build plugin: code.src.js → code.js
+bun run lint:plugin      # check code.src.js for sandbox violations
+./scripts/install-hooks.sh  # install pre-commit lint hook
 ```
 
 ### Plugin workflow
 
-1. Edit `src/figma-plugin/code.src.js` (the source)
-2. Run `bun run build:plugin` — esbuild validates ES2017 compatibility and outputs `code.js`
-3. Figma hot-reloads `code.js` in dev mode automatically
+1. Edit `src/figma-plugin/code.src.js`
+2. `bun run lint:plugin` — catch sandbox violations before building
+3. `bun run build:plugin` — esbuild outputs `code.js` (ES2017)
+4. Close and reopen the plugin panel in Figma to load the new `code.js`
 
 ---
 

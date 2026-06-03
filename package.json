@@ -1,6 +1,6 @@
 {
   "name": "figma-vector-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MCP server + Figma plugin for AI-driven vector creation on the Figma canvas",
   "module": "dist/server.js",
   "main": "dist/server.js",
