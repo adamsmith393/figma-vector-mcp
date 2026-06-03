@@ -159,9 +159,9 @@ function err(label: string, e: unknown) {
 // ─── Shared Zod schemas ───────────────────────────────────────────────────────
 
 const Color = z.object({
-  r: z.number().min(0).max(255).describe("Red 0–255"),
-  g: z.number().min(0).max(255).describe("Green 0–255"),
-  b: z.number().min(0).max(255).describe("Blue 0–255"),
+  r: z.number().min(0).max(1).describe("Red 0–1"),
+  g: z.number().min(0).max(1).describe("Green 0–1"),
+  b: z.number().min(0).max(1).describe("Blue 0–1"),
   a: z.number().min(0).max(1).optional().describe("Alpha 0–1 (default 1)"),
 });
 
@@ -402,7 +402,7 @@ server.tool(
 server.tool(
   "set_fill_color",
   "Set the fill color of a Figma node.",
-  { ...NodeId, r: z.number().min(0).max(255), g: z.number().min(0).max(255), b: z.number().min(0).max(255), a: z.number().min(0).max(1).optional().default(1) },
+  { ...NodeId, r: z.number().min(0).max(1).describe("Red 0–1"), g: z.number().min(0).max(1).describe("Green 0–1"), b: z.number().min(0).max(1).describe("Blue 0–1"), a: z.number().min(0).max(1).optional().default(1) },
   async (params) => {
     try { return ok(await sendCommandToFigma("set_fill_color", params)); }
     catch (e) { return err("set_fill_color", e); }
@@ -412,7 +412,7 @@ server.tool(
 server.tool(
   "set_stroke_color",
   "Set the stroke color (and optional weight) of a Figma node.",
-  { ...NodeId, r: z.number().min(0).max(255), g: z.number().min(0).max(255), b: z.number().min(0).max(255), a: z.number().min(0).max(1).optional().default(1), weight: z.number().positive().optional() },
+  { ...NodeId, r: z.number().min(0).max(1).describe("Red 0–1"), g: z.number().min(0).max(1).describe("Green 0–1"), b: z.number().min(0).max(1).describe("Blue 0–1"), a: z.number().min(0).max(1).optional().default(1), weight: z.number().positive().optional() },
   async (params) => {
     try { return ok(await sendCommandToFigma("set_stroke_color", params)); }
     catch (e) { return err("set_stroke_color", e); }

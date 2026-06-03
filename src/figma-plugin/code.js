@@ -299,7 +299,7 @@
     return svg.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "").replace(/<animate[^>]*\/>/gi, "").replace(/<animate[^>]*>[\s\S]*?<\/animate>/gi, "").replace(/<animateTransform[^>]*\/>/gi, "").replace(/<animateTransform[^>]*>[\s\S]*?<\/animateTransform>/gi, "").replace(/<defs[\s\S]*?<\/defs>/gi, "").replace(/fill="url\([^)]*\)"/gi, 'fill="none"').replace(/stroke="url\([^)]*\)"/gi, 'stroke="none"').replace(/fill:url\([^)]*\)/gi, "fill:none").replace(/stroke:url\([^)]*\)/gi, "stroke:none");
   }
   function rgbaToFigma(r, g, b, a = 1) {
-    return { r: r / 255, g: g / 255, b: b / 255, a };
+    return { r, g, b, a };
   }
   async function createVectorFromSvg(params) {
     const { svg, x, y, name, parentId } = params;
@@ -401,7 +401,7 @@
       var c = s.color;
       return {
         position: s.position,
-        color: { r: c.r / 255, g: c.g / 255, b: c.b / 255, a: c.a != null ? c.a : 1 }
+        color: { r: c.r, g: c.g, b: c.b, a: c.a != null ? c.a : 1 }
       };
     });
     var paint;
@@ -850,8 +850,7 @@
       page = figma.root.children.find((p) => p.name === pageName);
     }
     if (!page) throw new Error(`Page not found: ${pageId || pageName}`);
-    figma.currentPage = page;
-    await figma.currentPage.loadAsync();
+    await figma.setCurrentPageAsync(page);
     return { id: page.id, name: page.name };
   }
   async function findNodes(params) {

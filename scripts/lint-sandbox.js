@@ -81,6 +81,23 @@ const RULES = [
     skip: /figma\.getNodeByIdAsync\s*\(/,
     note: 'In dynamic-page mode use await figma.getNodeByIdAsync() instead',
   },
+  {
+    label: 'figma.currentPage = (sync assignment — must use setCurrentPageAsync)',
+    pattern: /figma\.currentPage\s*=/,
+    note: 'In dynamic-page mode use await figma.setCurrentPageAsync(page) instead',
+  },
+  {
+    label: 'figma.getLocalPaintStyles() (sync)',
+    pattern: /figma\.getLocalPaintStyles\s*\(\s*\)/,
+    skip: /figma\.getLocalPaintStylesAsync/,
+    note: 'Use await figma.getLocalPaintStylesAsync() in dynamic-page mode',
+  },
+  {
+    label: 'figma.getLocalTextStyles() (sync)',
+    pattern: /figma\.getLocalTextStyles\s*\(\s*\)/,
+    skip: /figma\.getLocalTextStylesAsync/,
+    note: 'Use await figma.getLocalTextStylesAsync() in dynamic-page mode',
+  },
 ];
 
 let source;

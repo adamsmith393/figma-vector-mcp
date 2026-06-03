@@ -310,8 +310,10 @@ function sanitizeSvg(svg) {
     .replace(/stroke:url\([^)]*\)/gi, 'stroke:none');
 }
 
+// Colors throughout the MCP API are 0–1 normalized (matching Figma's internal
+// representation). This function is now a passthrough — no /255 division.
 function rgbaToFigma(r, g, b, a = 1) {
-  return { r: r / 255, g: g / 255, b: b / 255, a };
+  return { r: r, g: g, b: b, a };
 }
 
 // ─── Vector creation ─────────────────────────────────────────────────────────
@@ -438,7 +440,7 @@ async function setGradientFill(params) {
     var c = s.color;
     return {
       position: s.position,
-      color: { r: c.r / 255, g: c.g / 255, b: c.b / 255, a: (c.a != null) ? c.a : 1 },
+      color: { r: c.r, g: c.g, b: c.b, a: (c.a != null) ? c.a : 1 },
     };
   });
 
@@ -976,8 +978,7 @@ async function switchPage(params) {
     page = figma.root.children.find(p => p.name === pageName);
   }
   if (!page) throw new Error(`Page not found: ${pageId || pageName}`);
-  figma.currentPage = page;
-  await figma.currentPage.loadAsync();
+  await figma.setCurrentPageAsync(page); // sync assignment disallowed in dynamic-page mode (INC-008)
   return { id: page.id, name: page.name };
 }
 
