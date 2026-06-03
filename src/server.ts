@@ -645,6 +645,16 @@ server.tool(
 );
 
 server.tool(
+  "get_available_fonts",
+  "List all fonts available in this Figma environment (system fonts + Figma font agent). Use before create_text to verify a font is loadable. Optionally filter by family name substring.",
+  { query: z.string().optional().describe("Filter by family name (case-insensitive contains)") },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("get_available_fonts", params)); }
+    catch (e) { return err("get_available_fonts", e); }
+  }
+);
+
+server.tool(
   "get_components",
   "List all local components in the Figma document.",
   {},

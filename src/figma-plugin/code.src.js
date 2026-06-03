@@ -238,6 +238,7 @@ async function handleCommand(command, params) {
     case 'get_styles':              return getStyles();
     case 'apply_style':             return applyStyle(params);
     case 'get_components':          return getComponents();
+    case 'get_available_fonts':     return getAvailableFonts(params);
 
     // ── Export ──
     case 'export_node_as_svg':      return exportNodeAsSvg(params);
@@ -380,9 +381,20 @@ async function createEllipse(params) {
 
 async function createText(params) {
   const { x, y, text = '', name, parentId, fontSize = 16, fillColor, fontFamily = 'Inter', fontStyle = 'Regular' } = params;
+  // Load the requested font first — throw a clear error if it is not available.
+  // This must happen before setCharacters, which re-reads node.fontName internally.
+  try {
+    await figma.loadFontAsync({ family: fontFamily, style: fontStyle });
+  } catch (err) {
+    throw new Error(
+      'Font not available: "' + fontFamily + ' ' + fontStyle + '". ' +
+      'Call get_available_fonts to list loadable fonts in this environment.'
+    );
+  }
   const node = figma.createText();
   node.name = name || 'Text';
-  await figma.loadFontAsync({ family: fontFamily, style: fontStyle });
+  // Set fontName before setCharacters so it uses the correct font internally.
+  node.fontName = { family: fontFamily, style: fontStyle };
   await setCharacters(node, text);
   node.fontSize = fontSize;
   applyPosition(node, x, y);
@@ -956,13 +968,13 @@ async function batchSetProperties(params) {
 // ─── Styles ──────────────────────────────────────────────────────────────────
 
 async function getStyles() {
-  const paintStyles = figma.getLocalPaintStyles().map(s => ({
+  const paintStyles = (await figma.getLocalPaintStylesAsync()).map(s => ({
     id: s.id,
     name: s.name,
     type: 'PAINT',
     paints: s.paints,
   }));
-  const textStyles = figma.getLocalTextStyles().map(s => ({
+  const textStyles = (await figma.getLocalTextStylesAsync()).map(s => ({
     id: s.id,
     name: s.name,
     type: 'TEXT',
@@ -995,6 +1007,21 @@ async function getComponents() {
       return Object.assign({}, nodeInfo(c), { description: c.description || '' });
     }),
   };
+}
+
+async function getAvailableFonts(params) {
+  var query = params.query ? params.query.toLowerCase() : null;
+  var all = await figma.listAvailableFontsAsync();
+  var filtered = query
+    ? all.filter(function(f) { return f.fontName.family.toLowerCase().indexOf(query) !== -1; })
+    : all;
+  var families = {};
+  filtered.forEach(function(f) {
+    var fam = f.fontName.family;
+    if (!families[fam]) families[fam] = [];
+    families[fam].push(f.fontName.style);
+  });
+  return { families: families, total: filtered.length };
 }
 
 // ─── Export ──────────────────────────────────────────────────────────────────
