@@ -244,9 +244,9 @@ function nodeInfo(node) {
   return { id: node.id, name: node.name, type: node.type };
 }
 
-function resolveParent(parentId) {
+async function resolveParent(parentId) {
   if (!parentId) return figma.currentPage;
-  const parent = figma.getNodeById(parentId);
+  const parent = await figma.getNodeByIdAsync(parentId);
   if (!parent || !('appendChild' in parent)) throw new Error(`Parent node ${parentId} not found or cannot contain children`);
   return parent;
 }
@@ -297,7 +297,7 @@ async function createVectorFromSvg(params) {
   const node = figma.createNodeFromSvg(clean);
   node.name = name || 'Vector';
   applyPosition(node, x, y);
-  resolveParent(parentId).appendChild(node);
+  (await resolveParent(parentId)).appendChild(node);
   selectAndFocus([node]);
   return nodeInfo(node);
 }
@@ -336,7 +336,7 @@ async function createFrame(params) {
   node.resize(width, height);
   applyPosition(node, x, y);
   if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: (fillColor.a != null) ? fillColor.a : 1 }];
-  resolveParent(parentId).appendChild(node);
+  (await resolveParent(parentId)).appendChild(node);
   selectAndFocus([node]);
   return nodeInfo(node);
 }
@@ -348,7 +348,7 @@ async function createRectangle(params) {
   node.resize(width, height);
   applyPosition(node, x, y);
   if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: (fillColor.a != null) ? fillColor.a : 1 }];
-  resolveParent(parentId).appendChild(node);
+  (await resolveParent(parentId)).appendChild(node);
   selectAndFocus([node]);
   return nodeInfo(node);
 }
@@ -360,7 +360,7 @@ async function createEllipse(params) {
   node.resize(width, height);
   applyPosition(node, x, y);
   if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: (fillColor.a != null) ? fillColor.a : 1 }];
-  resolveParent(parentId).appendChild(node);
+  (await resolveParent(parentId)).appendChild(node);
   selectAndFocus([node]);
   return nodeInfo(node);
 }
@@ -374,7 +374,7 @@ async function createText(params) {
   node.fontSize = fontSize;
   applyPosition(node, x, y);
   if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: (fillColor.a != null) ? fillColor.a : 1 }];
-  resolveParent(parentId).appendChild(node);
+  (await resolveParent(parentId)).appendChild(node);
   selectAndFocus([node]);
   return nodeInfo(node);
 }
@@ -391,7 +391,7 @@ async function setGradientFill(params) {
     throw new Error('stops must be an array of at least 2 {color, position} objects');
   }
 
-  var node = figma.getNodeById(nodeId);
+  var node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error('Node ' + nodeId + ' not found');
   if (!('fills' in node)) throw new Error('Node ' + nodeId + ' does not support fills');
 
@@ -441,7 +441,7 @@ async function setGradientFill(params) {
 
 async function setFillColor(params) {
   const { nodeId, r, g, b, a = 1 } = params;
-  const node = figma.getNodeById(nodeId);
+  const node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error(`Node ${nodeId} not found`);
   if (!('fills' in node)) throw new Error(`Node ${nodeId} does not support fills`);
   node.fills = [{ type: 'SOLID', color: rgbaToFigma(r, g, b), opacity: a }];
@@ -450,7 +450,7 @@ async function setFillColor(params) {
 
 async function setStrokeColor(params) {
   const { nodeId, r, g, b, a = 1, weight } = params;
-  const node = figma.getNodeById(nodeId);
+  const node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error(`Node ${nodeId} not found`);
   if (!('strokes' in node)) throw new Error(`Node ${nodeId} does not support strokes`);
   node.strokes = [{ type: 'SOLID', color: rgbaToFigma(r, g, b), opacity: a }];
@@ -460,7 +460,7 @@ async function setStrokeColor(params) {
 
 async function setCornerRadius(params) {
   const { nodeId, radius } = params;
-  const node = figma.getNodeById(nodeId);
+  const node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error(`Node ${nodeId} not found`);
   if (!('cornerRadius' in node)) throw new Error(`Node ${nodeId} does not support corner radius`);
   node.cornerRadius = radius;
@@ -469,7 +469,7 @@ async function setCornerRadius(params) {
 
 async function moveNode(params) {
   const { nodeId, x, y } = params;
-  const node = figma.getNodeById(nodeId);
+  const node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error(`Node ${nodeId} not found`);
   if (!('x' in node)) throw new Error(`Node ${nodeId} cannot be moved`);
   node.x = x;
@@ -479,7 +479,7 @@ async function moveNode(params) {
 
 async function resizeNode(params) {
   const { nodeId, width, height } = params;
-  const node = figma.getNodeById(nodeId);
+  const node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error(`Node ${nodeId} not found`);
   if (!('resize' in node)) throw new Error(`Node ${nodeId} cannot be resized`);
   node.resize(width, height);
@@ -488,7 +488,7 @@ async function resizeNode(params) {
 
 async function deleteNode(params) {
   const { nodeId } = params;
-  const node = figma.getNodeById(nodeId);
+  const node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error(`Node ${nodeId} not found`);
   node.remove();
   return { deleted: nodeId };
@@ -496,20 +496,20 @@ async function deleteNode(params) {
 
 async function cloneNode(params) {
   const { nodeId, x, y, parentId } = params;
-  const node = figma.getNodeById(nodeId);
+  const node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error(`Node ${nodeId} not found`);
   if (!('clone' in node)) throw new Error(`Node ${nodeId} cannot be cloned`);
   const clone = node.clone();
   if (x != null) clone.x = x;
   if (y != null) clone.y = y;
-  resolveParent(parentId).appendChild(clone);
+  (await resolveParent(parentId)).appendChild(clone);
   selectAndFocus([clone]);
   return nodeInfo(clone);
 }
 
 async function setOpacity(params) {
   const { nodeId, opacity } = params;
-  const node = figma.getNodeById(nodeId);
+  const node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error(`Node ${nodeId} not found`);
   if (!('opacity' in node)) throw new Error(`Node ${nodeId} does not support opacity`);
   node.opacity = Math.max(0, Math.min(1, opacity));
@@ -519,12 +519,12 @@ async function setOpacity(params) {
 async function groupNodes(params) {
   const { nodeIds, name, parentId } = params;
   if (!nodeIds || !Array.isArray(nodeIds) || nodeIds.length < 1) throw new Error('nodeIds must be a non-empty array');
-  const nodes = nodeIds.map(id => {
-    const n = figma.getNodeById(id);
+  const nodes = await Promise.all(nodeIds.map(async id => {
+    const n = await figma.getNodeByIdAsync(id);
     if (!n) throw new Error(`Node ${id} not found`);
     return n;
-  });
-  const parent = resolveParent(parentId);
+  }));
+  const parent = await resolveParent(parentId);
   const group = figma.group(nodes, parent);
   group.name = name || 'Group';
   selectAndFocus([group]);
@@ -533,7 +533,7 @@ async function groupNodes(params) {
 
 async function ungroupNodes(params) {
   const { nodeId } = params;
-  const node = figma.getNodeById(nodeId);
+  const node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error(`Node ${nodeId} not found`);
   if (node.type !== 'GROUP') throw new Error(`Node ${nodeId} is not a group`);
   const ungrouped = figma.ungroup(node);
@@ -588,7 +588,7 @@ async function getSelection() {
 
 async function getNodeInfo(params) {
   const nodeId = params.nodeId;
-  const node = figma.getNodeById(nodeId);
+  const node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error('Node ' + nodeId + ' not found');
   return Object.assign({}, nodeInfo(node), {
     x: 'x' in node ? node.x : undefined,
@@ -603,7 +603,7 @@ async function getNodeInfo(params) {
 
 async function setFocus(params) {
   const { nodeId } = params;
-  const node = figma.getNodeById(nodeId);
+  const node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error(`Node ${nodeId} not found`);
   figma.currentPage.selection = [node];
   figma.viewport.scrollAndZoomIntoView([node]);
@@ -652,7 +652,7 @@ async function getStyles() {
 
 async function applyStyle(params) {
   const { nodeId, styleId, styleType } = params;
-  const node = figma.getNodeById(nodeId);
+  const node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error(`Node ${nodeId} not found`);
   const style = figma.getStyleById(styleId);
   if (!style) throw new Error(`Style ${styleId} not found`);
@@ -679,7 +679,7 @@ async function getComponents() {
 
 async function exportNodeAsSvg(params) {
   const { nodeId } = params;
-  const node = figma.getNodeById(nodeId);
+  const node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error(`Node ${nodeId} not found`);
   if (!('exportAsync' in node)) throw new Error(`Node ${nodeId} cannot be exported`);
   const bytes = await node.exportAsync({ format: 'SVG' });
@@ -690,7 +690,7 @@ async function exportNodeAsSvg(params) {
 async function exportNodeAsPng(params) {
   var nodeId = params.nodeId;
   var scale = (params.scale != null) ? params.scale : 2;
-  var node = figma.getNodeById(nodeId);
+  var node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error('Node ' + nodeId + ' not found');
   if (!('exportAsync' in node)) throw new Error('Node ' + nodeId + ' cannot be exported');
   var bytes = await node.exportAsync({ format: 'PNG', constraint: { type: 'SCALE', value: scale } });
