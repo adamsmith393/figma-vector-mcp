@@ -325,6 +325,62 @@ server.tool(
   }
 );
 
+// ── Auto-layout ─────────────────────────────────────────────────────────────
+
+server.tool(
+  "set_auto_layout",
+  "Enable auto-layout on a frame and configure direction, spacing, padding, and alignment. Set direction to NONE to disable auto-layout.",
+  {
+    ...NodeId,
+    direction: z.enum(["HORIZONTAL", "VERTICAL", "NONE"]).default("HORIZONTAL").describe("Layout direction"),
+    spacing: z.number().min(0).optional().default(0).describe("Gap between children in pixels"),
+    padding: z.union([
+      z.number().min(0),
+      z.object({
+        top: z.number().min(0).optional(),
+        right: z.number().min(0).optional(),
+        bottom: z.number().min(0).optional(),
+        left: z.number().min(0).optional(),
+      }),
+    ]).optional().describe("Padding — single number (all sides) or {top, right, bottom, left}"),
+    primaryAxisAlign: z.enum(["MIN", "CENTER", "MAX", "SPACE_BETWEEN"]).optional().default("MIN").describe("Alignment along main axis"),
+    counterAxisAlign: z.enum(["MIN", "CENTER", "MAX", "BASELINE"]).optional().default("MIN").describe("Alignment along cross axis"),
+    wrap: z.boolean().optional().default(false).describe("Enable wrapping (WRAP)"),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_auto_layout", params)); }
+    catch (e) { return err("set_auto_layout", e); }
+  }
+);
+
+// ── Components ───────────────────────────────────────────────────────────────
+
+server.tool(
+  "create_component",
+  "Convert an existing frame or group into a reusable Figma component.",
+  { ...NodeId, ...Name },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("create_component", params)); }
+    catch (e) { return err("create_component", e); }
+  }
+);
+
+server.tool(
+  "create_instance",
+  "Place an instance of a local component on the canvas by component ID.",
+  {
+    componentId: z.string().describe("ID of the source component node"),
+    x: z.number().optional(),
+    y: z.number().optional(),
+    ...Name,
+    ...ParentId,
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("create_instance", params)); }
+    catch (e) { return err("create_instance", e); }
+  }
+);
+
 // ── Node manipulation ───────────────────────────────────────────────────────
 
 server.tool(
@@ -344,6 +400,43 @@ server.tool(
   async (params) => {
     try { return ok(await sendCommandToFigma("set_stroke_color", params)); }
     catch (e) { return err("set_stroke_color", e); }
+  }
+);
+
+server.tool(
+  "set_stroke",
+  "Set comprehensive stroke properties on a node: color, weight, position, dash pattern, line cap, and line join.",
+  {
+    ...NodeId,
+    color: Color.optional().describe("Stroke color"),
+    weight: z.number().positive().optional().describe("Stroke width in pixels"),
+    position: z.enum(["CENTER", "INSIDE", "OUTSIDE"]).optional().describe("Stroke alignment"),
+    dashPattern: z.array(z.number()).optional().describe("Dash pattern e.g. [8, 4] for dashed"),
+    lineCap: z.enum(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL"]).optional(),
+    lineJoin: z.enum(["MITER", "BEVEL", "ROUND"]).optional(),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_stroke", params)); }
+    catch (e) { return err("set_stroke", e); }
+  }
+);
+
+server.tool(
+  "set_text_style",
+  "Modify typographic properties of an existing text node without replacing its content.",
+  {
+    ...NodeId,
+    fontSize: z.number().positive().optional(),
+    fontFamily: z.string().optional(),
+    fontStyle: z.string().optional().describe("e.g. Regular, Bold, Italic"),
+    letterSpacing: z.number().optional().describe("Letter spacing in pixels"),
+    lineHeight: z.union([z.number(), z.literal("AUTO")]).optional().describe("Line height in pixels or 'AUTO'"),
+    textAlign: z.enum(["LEFT", "CENTER", "RIGHT", "JUSTIFIED"]).optional(),
+    fillColor: Color.optional(),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_text_style", params)); }
+    catch (e) { return err("set_text_style", e); }
   }
 );
 

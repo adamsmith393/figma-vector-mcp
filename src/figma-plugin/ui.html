@@ -180,9 +180,14 @@
   var intentionalDisconnect = false;
   var reconnectTimer = null;
   var reconnectDelay = 1000;
+  var reconnectAttempt = 0;
+  var MAX_RECONNECT_DELAY = 30000;
   var pendingRequests = new Map();
   var TIMEOUT_MS = 10000;
   var inFlightCount = 0; // tracks commands currently being processed
+  // Command queue — buffers incoming commands while reconnecting
+  var commandQueue = [];
+  var COMMAND_QUEUE_MAX_AGE_MS = 30000;
 
   // ── Views ────────────────────────────────────────────────────────────────
   function showView(name) {
@@ -281,12 +286,26 @@
 
     ws.onopen = function() {
       reconnectDelay = 1000; // reset backoff
+      reconnectAttempt = 0;
       setDot('connected');
       // Auto-rejoin last channel if we had one
       if (channel) {
         ws.send(JSON.stringify({ type: 'join', channel: channel }));
         log('Reconnected — rejoined channel: ' + channel, 'ok');
         showView('Joined');
+        setStatusText('Listening for commands.', 'ok');
+        // Flush queued commands — drop any that are too old
+        var now = Date.now();
+        var queued = commandQueue.slice();
+        commandQueue = [];
+        queued.forEach(function(item) {
+          if (now - item.queuedAt < COMMAND_QUEUE_MAX_AGE_MS) {
+            handleIncomingCommand(item.message);
+          } else {
+            sendWsResponse(item.message.id, null, 'Command expired in queue after reconnect');
+            log('✗ expired: ' + item.message.command, 'error');
+          }
+        });
       } else {
         showView('Connected');
       }
@@ -311,7 +330,10 @@
       inFlightCount = 0;
 
       if (channel) {
-        log('Connection lost — reconnecting in ' + (reconnectDelay / 1000) + 's…', 'error');
+        reconnectAttempt++;
+        var delaySec = Math.round(reconnectDelay / 1000);
+        log('Connection lost — reconnecting in ' + delaySec + 's (attempt ' + reconnectAttempt + ')…', 'error');
+        setStatusText('Reconnecting… (attempt ' + reconnectAttempt + ')', 'warning');
         showView('Joined'); // stay in joined view — channel will rejoin on reconnect
       } else {
         showView('Disconnected');
@@ -322,7 +344,7 @@
         openSocket(lastUrl);
       }, reconnectDelay);
 
-      reconnectDelay = Math.min(reconnectDelay * 2, 10000); // exponential backoff, max 10s
+      reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY); // exponential backoff, max 30s
     };
 
     ws.onerror = function() {
@@ -366,6 +388,9 @@
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (ws) ws.close();
     channel = null;
+    commandQueue = [];
+    reconnectAttempt = 0;
+    reconnectDelay = 1000;
   }
 
   // ── Incoming command ──────────────────────────────────────────────────────
@@ -374,6 +399,14 @@
     var command = message.command;
     var params = message.params;
     if (!id || !command) return;
+
+    // If disconnected and reconnecting, queue the command rather than drop it
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      commandQueue.push({ message: message, queuedAt: Date.now() });
+      log('⏳ queued (reconnecting): ' + command);
+      return;
+    }
+
     log('→ ' + command);
     markProcessingStart();
 

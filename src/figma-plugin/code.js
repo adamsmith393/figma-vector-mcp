@@ -179,11 +179,23 @@
       // ── Gradient ──
       case "set_gradient_fill":
         return setGradientFill(params);
+      // ── Layout ──
+      case "set_auto_layout":
+        return setAutoLayout(params);
+      // ── Components ──
+      case "create_component":
+        return createComponent(params);
+      case "create_instance":
+        return createInstance(params);
       // ── Node manipulation ──
       case "set_fill_color":
         return setFillColor(params);
+      case "set_stroke":
+        return setStroke(params);
       case "set_stroke_color":
         return setStrokeColor(params);
+      case "set_text_style":
+        return setTextStyle(params);
       case "set_corner_radius":
         return setCornerRadius(params);
       case "move_node":
@@ -377,6 +389,69 @@
     node.fills = [paint];
     return nodeInfo(node);
   }
+  async function setAutoLayout(params) {
+    var nodeId = params.nodeId;
+    var direction = params.direction || "HORIZONTAL";
+    var spacing = params.spacing != null ? params.spacing : 0;
+    var padding = params.padding;
+    var primaryAxisAlign = params.primaryAxisAlign || "MIN";
+    var counterAxisAlign = params.counterAxisAlign || "MIN";
+    var wrap = params.wrap || false;
+    var node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) throw new Error("Node " + nodeId + " not found");
+    if (node.type !== "FRAME") throw new Error("set_auto_layout only works on frames (type FRAME, got " + node.type + ")");
+    if (direction === "NONE") {
+      node.layoutMode = "NONE";
+      return nodeInfo(node);
+    }
+    node.layoutMode = direction;
+    node.itemSpacing = spacing;
+    node.primaryAxisAlignItems = primaryAxisAlign;
+    node.counterAxisAlignItems = counterAxisAlign;
+    node.layoutWrap = wrap ? "WRAP" : "NO_WRAP";
+    if (padding != null) {
+      if (typeof padding === "number") {
+        node.paddingTop = padding;
+        node.paddingRight = padding;
+        node.paddingBottom = padding;
+        node.paddingLeft = padding;
+      } else {
+        if (padding.top != null) node.paddingTop = padding.top;
+        if (padding.right != null) node.paddingRight = padding.right;
+        if (padding.bottom != null) node.paddingBottom = padding.bottom;
+        if (padding.left != null) node.paddingLeft = padding.left;
+      }
+    }
+    return nodeInfo(node);
+  }
+  async function createComponent(params) {
+    var nodeId = params.nodeId;
+    var name = params.name;
+    var node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) throw new Error("Node " + nodeId + " not found");
+    if (!("clone" in node)) throw new Error("Node " + nodeId + " cannot be converted to a component");
+    var component = figma.createComponentFromNode(node);
+    if (name) component.name = name;
+    selectAndFocus([component]);
+    return Object.assign({}, nodeInfo(component), { componentId: component.id });
+  }
+  async function createInstance(params) {
+    var componentId = params.componentId;
+    var x = params.x;
+    var y = params.y;
+    var name = params.name;
+    var parentId = params.parentId;
+    var component = await figma.getNodeByIdAsync(componentId);
+    if (!component) throw new Error("Component " + componentId + " not found");
+    if (component.type !== "COMPONENT") throw new Error("Node " + componentId + " is not a COMPONENT");
+    var instance = component.createInstance();
+    if (name) instance.name = name;
+    if (x != null) instance.x = x;
+    if (y != null) instance.y = y;
+    (await resolveParent(parentId)).appendChild(instance);
+    selectAndFocus([instance]);
+    return nodeInfo(instance);
+  }
   async function setFillColor(params) {
     const { nodeId, r, g, b, a = 1 } = params;
     const node = await figma.getNodeByIdAsync(nodeId);
@@ -392,6 +467,48 @@
     if (!("strokes" in node)) throw new Error(`Node ${nodeId} does not support strokes`);
     node.strokes = [{ type: "SOLID", color: rgbaToFigma(r, g, b), opacity: a }];
     if (weight != null && "strokeWeight" in node) node.strokeWeight = weight;
+    return nodeInfo(node);
+  }
+  async function setStroke(params) {
+    var nodeId = params.nodeId;
+    var color = params.color;
+    var weight = params.weight;
+    var position = params.position;
+    var dashPattern = params.dashPattern;
+    var lineCap = params.lineCap;
+    var lineJoin = params.lineJoin;
+    var node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) throw new Error("Node " + nodeId + " not found");
+    if (!("strokes" in node)) throw new Error("Node " + nodeId + " does not support strokes");
+    if (color) {
+      node.strokes = [{ type: "SOLID", color: rgbaToFigma(color.r, color.g, color.b), opacity: color.a != null ? color.a : 1 }];
+    }
+    if (weight != null && "strokeWeight" in node) node.strokeWeight = weight;
+    if (position && "strokeAlign" in node) node.strokeAlign = position;
+    if (dashPattern && Array.isArray(dashPattern) && "dashPattern" in node) node.dashPattern = dashPattern;
+    if (lineCap && "strokeCap" in node) node.strokeCap = lineCap;
+    if (lineJoin && "strokeJoin" in node) node.strokeJoin = lineJoin;
+    return nodeInfo(node);
+  }
+  async function setTextStyle(params) {
+    var nodeId = params.nodeId;
+    var node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) throw new Error("Node " + nodeId + " not found");
+    if (node.type !== "TEXT") throw new Error("Node " + nodeId + " is not a text node");
+    var family = params.fontFamily || (node.fontName && node.fontName !== figma.mixed ? node.fontName.family : "Inter");
+    var style = params.fontStyle || (node.fontName && node.fontName !== figma.mixed ? node.fontName.style : "Regular");
+    await figma.loadFontAsync({ family, style });
+    if (params.fontFamily || params.fontStyle) node.fontName = { family, style };
+    if (params.fontSize != null) node.fontSize = params.fontSize;
+    if (params.letterSpacing != null) node.letterSpacing = { value: params.letterSpacing, unit: "PIXELS" };
+    if (params.lineHeight != null) {
+      node.lineHeight = params.lineHeight === "AUTO" ? { unit: "AUTO" } : { value: params.lineHeight, unit: "PIXELS" };
+    }
+    if (params.textAlign) node.textAlignHorizontal = params.textAlign;
+    if (params.fillColor) {
+      var fc = params.fillColor;
+      node.fills = [{ type: "SOLID", color: rgbaToFigma(fc.r, fc.g, fc.b), opacity: fc.a != null ? fc.a : 1 }];
+    }
     return nodeInfo(node);
   }
   async function setCornerRadius(params) {
