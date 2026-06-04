@@ -103,7 +103,14 @@ For AI agents (Claude Code, Cursor, etc.) — the recommended call sequence to s
 2. In Figma desktop: **Plugins → Development → Import plugin from manifest**
 3. Select `src/figma-plugin/manifest.json`
 
-### 2 — Start the socket relay
+### 2 — Install the MCP server
+
+```bash
+npm install -g figma-vector-mcp
+# or use without installing via npx / bunx (see MCP config below)
+```
+
+### 3 — Start the socket relay
 
 ```bash
 bun run socket
@@ -115,7 +122,7 @@ Listens on `ws://localhost:3055`. **Auto-start on login (macOS):**
 ./scripts/setup.sh --launchd
 ```
 
-### 3 — Configure the MCP server
+### 4 — Configure the MCP server
 
 ```bash
 # Auto-detect Claude Code / Cursor and write config:
@@ -142,7 +149,7 @@ Listens on `ws://localhost:3055`. **Auto-start on login (macOS):**
 }
 ```
 
-### 4 — Connect the plugin
+### 5 — Connect the plugin
 
 1. Open your Figma file
 2. **Plugins → Development → Figma Vector MCP**
@@ -151,7 +158,7 @@ Listens on `ws://localhost:3055`. **Auto-start on login (macOS):**
 
 The plugin saves your last URL and channel — pre-filled on next open. **Keep the plugin panel open** during your session — closing it terminates the WebSocket connection.
 
-### 5 — Verify
+### 6 — Verify
 
 ```
 health_check → { "status": "ok", "version": "0.2.0", "currentPage": { ... } }
@@ -368,3 +375,7 @@ bun run lint:plugin      # check code.src.js for sandbox violations
 ## License
 
 MIT © Working Model
+
+---
+
+Developed by **[Working Model Inc](https://workingmodel.co)**
