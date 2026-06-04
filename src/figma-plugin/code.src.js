@@ -249,6 +249,11 @@ async function handleCommand(command, params) {
     case 'get_library_components':  return getLibraryComponents(params);
     case 'create_mask':             return createMask(params);
 
+    // ── Color registry (F-005) ──
+    case 'register_color':          return registerColor(params);
+    case 'resolve_color':           return resolveColor(params);
+    case 'list_colors':             return listColors();
+
     // ── Styles ──
     case 'get_styles':              return getStyles();
     case 'apply_style':             return applyStyle(params);
@@ -397,7 +402,20 @@ async function createEllipse(params) {
 }
 
 async function createText(params) {
-  const { x, y, text = '', name, parentId, fontSize = 16, fillColor, fontFamily = 'Inter', fontStyle = 'Regular' } = params;
+  var x = params.x;
+  var y = params.y;
+  var text = (params.text != null) ? params.text : '';
+  var name = params.name;
+  var parentId = params.parentId;
+  var fontSize = (params.fontSize != null) ? params.fontSize : 16;
+  var fillColor = params.fillColor;
+  var fontFamily = params.fontFamily || 'Inter';
+  var fontStyle = params.fontStyle || 'Regular';
+  // F-002: text bounds + wrapping
+  var width = params.width || null;
+  var height = params.height || null;
+  var textAutoResize = params.textAutoResize || null; // 'WIDTH_AND_HEIGHT' | 'HEIGHT' | 'NONE'
+
   // Load the requested font first — throw a clear error if it is not available.
   // This must happen before setCharacters, which re-reads node.fontName internally.
   try {
@@ -408,7 +426,7 @@ async function createText(params) {
       'Call get_available_fonts to list loadable fonts in this environment.'
     );
   }
-  const node = figma.createText();
+  var node = figma.createText();
   node.name = name || 'Text';
   // Set fontName before setCharacters so it uses the correct font internally.
   node.fontName = { family: fontFamily, style: fontStyle };
@@ -416,6 +434,22 @@ async function createText(params) {
   node.fontSize = fontSize;
   applyPosition(node, x, y);
   if (fillColor) node.fills = [{ type: 'SOLID', color: rgbaToFigma(fillColor.r, fillColor.g, fillColor.b), opacity: (fillColor.a != null) ? fillColor.a : 1 }];
+
+  // F-002: apply width/height constraints before appending
+  if (width != null) {
+    // Set to NONE or HEIGHT first so resize takes effect, then set mode
+    node.textAutoResize = 'NONE';
+    node.resize(width, height != null ? height : node.height);
+    if (textAutoResize) {
+      node.textAutoResize = textAutoResize;
+    } else {
+      // default: fix width, let height grow with content
+      node.textAutoResize = 'HEIGHT';
+    }
+  } else if (textAutoResize) {
+    node.textAutoResize = textAutoResize;
+  }
+
   (await resolveParent(parentId)).appendChild(node);
   selectAndFocus([node]);
   return nodeInfo(node);
@@ -669,19 +703,39 @@ async function setTextStyle(params) {
     var fc = params.fillColor;
     node.fills = [{ type: 'SOLID', color: rgbaToFigma(fc.r, fc.g, fc.b), opacity: (fc.a != null) ? fc.a : 1 }];
   }
+  // F-002: width / textAutoResize on existing text node
+  if (params.width != null) {
+    node.textAutoResize = 'NONE';
+    node.resize(params.width, params.height != null ? params.height : node.height);
+    node.textAutoResize = params.textAutoResize || 'HEIGHT';
+  } else if (params.textAutoResize) {
+    node.textAutoResize = params.textAutoResize;
+  }
   return nodeInfo(node);
 }
 
 async function setCornerRadius(params) {
-  const { nodeId, radius } = params;
+  var nodeId = params.nodeId;
   var node = await figma.getNodeByIdAsync(nodeId);
   if (!node) {
     await figma.loadAllPagesAsync();
     node = await figma.getNodeByIdAsync(nodeId);
   }
   if (!node) throw new Error('Node ' + nodeId + ' not found');
-  if (!('cornerRadius' in node)) throw new Error(`Node ${nodeId} does not support corner radius`);
-  node.cornerRadius = radius;
+  if (!('cornerRadius' in node)) throw new Error('Node ' + nodeId + ' does not support corner radius');
+
+  // F-003: individual corner radii
+  var hasIndividual = params.topLeft != null || params.topRight != null || params.bottomLeft != null || params.bottomRight != null;
+  if (hasIndividual) {
+    // Setting individual radii requires cornerRadius to be mixed first
+    node.cornerRadius = figma.mixed;
+    if (params.topLeft != null)     node.topLeftRadius     = params.topLeft;
+    if (params.topRight != null)    node.topRightRadius    = params.topRight;
+    if (params.bottomLeft != null)  node.bottomLeftRadius  = params.bottomLeft;
+    if (params.bottomRight != null) node.bottomRightRadius = params.bottomRight;
+  } else if (params.radius != null) {
+    node.cornerRadius = params.radius;
+  }
   return nodeInfo(node);
 }
 
@@ -788,13 +842,14 @@ async function reorderNode(params) {
 async function setEffect(params) {
   var nodeId = params.nodeId;
   var effects = params.effects;
+  var mode = params.mode || 'REPLACE'; // F-004: 'REPLACE' | 'APPEND'
   if (!Array.isArray(effects)) throw new Error('effects must be an array');
 
   var node = await figma.getNodeByIdAsync(nodeId);
   if (!node) throw new Error('Node ' + nodeId + ' not found');
   if (!('effects' in node)) throw new Error('Node ' + nodeId + ' does not support effects');
 
-  node.effects = effects.map(function(e) {
+  var mapped = effects.map(function(e) {
     var base = {
       type: e.type,
       visible: e.visible !== false,
@@ -809,6 +864,9 @@ async function setEffect(params) {
     }
     return base;
   });
+
+  // F-004: APPEND merges with existing effects array; REPLACE overwrites
+  node.effects = (mode === 'APPEND') ? Array.from(node.effects).concat(mapped) : mapped;
 
   return nodeInfo(node);
 }
@@ -1243,6 +1301,56 @@ async function resolveNode(params) {
   return { alias: alias, nodeId: registry[alias] };
 }
 
+// F-005 — Color token registry (persisted in clientStorage alongside node registry)
+
+function colorRegistryKey() {
+  return 'color-registry-' + figma.root.id;
+}
+
+async function getColorRegistry() {
+  var raw = await figma.clientStorage.getAsync(colorRegistryKey());
+  return raw ? JSON.parse(raw) : {};
+}
+
+async function saveColorRegistry(registry) {
+  await figma.clientStorage.setAsync(colorRegistryKey(), JSON.stringify(registry));
+}
+
+async function registerColor(params) {
+  var alias = params.alias;
+  var r = params.r;
+  var g = params.g;
+  var b = params.b;
+  var a = (params.a != null) ? params.a : 1;
+  if (!alias) throw new Error('alias is required');
+  if (r == null || g == null || b == null) throw new Error('r, g, b are required (0–1)');
+  var registry = await getColorRegistry();
+  registry[alias] = { r: r, g: g, b: b, a: a };
+  await saveColorRegistry(registry);
+  return { alias: alias, r: r, g: g, b: b, a: a, registered: true };
+}
+
+async function resolveColor(params) {
+  var alias = params.alias;
+  if (!alias) throw new Error('alias is required');
+  var registry = await getColorRegistry();
+  if (!registry[alias]) throw new Error('Color alias not found: "' + alias + '". Use register_color to create it.');
+  var c = registry[alias];
+  return { alias: alias, r: c.r, g: c.g, b: c.b, a: c.a };
+}
+
+async function listColors() {
+  var registry = await getColorRegistry();
+  var colors = [];
+  var keys = Object.keys(registry);
+  for (var i = 0; i < keys.length; i++) {
+    var key = keys[i];
+    var c = registry[key];
+    colors.push({ alias: key, r: c.r, g: c.g, b: c.b, a: c.a });
+  }
+  return { colors: colors };
+}
+
 // W-007 — Viewport screenshot (export current page as PNG)
 async function screenshotCurrentPage(params) {
   var scale = (params && params.scale != null) ? params.scale : 1;
@@ -1417,7 +1525,7 @@ async function healthCheck() {
   return {
     status: 'ok',
     plugin: 'Figma Vector MCP',
-    version: '0.2.1',
+    version: '0.3.0',
     currentPage: { id: figma.currentPage.id, name: figma.currentPage.name },
     timestamp: Date.now(),
   };

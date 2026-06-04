@@ -7,7 +7,7 @@ Developed by **[Working Model Inc](https://workingmodel.co)**
 [![npm version](https://img.shields.io/npm/v/figma-vector-mcp)](https://www.npmjs.com/package/figma-vector-mcp)
 [![npm downloads](https://img.shields.io/npm/dm/figma-vector-mcp)](https://www.npmjs.com/package/figma-vector-mcp)
 
-**Version 0.2.1** — 43 tools across creation, styling, layout, components, effects, pages, and export.
+**Version 0.3.0** — 49 tools across creation, styling, layout, components, effects, pages, and export.
 
 ## Why This Exists
 
@@ -207,7 +207,7 @@ Per-tool timeout overrides: `health_check` → 3s, `export_node_as_png` → 30s,
 | `create_frame` | Container frame | `width`, `height`, `x`, `y`, `fillColor` |
 | `create_rectangle` | Rectangle | `width`, `height`, `x`, `y`, `fillColor` |
 | `create_ellipse` | Ellipse / circle | `width`, `height`, `x`, `y`, `fillColor` |
-| `create_text` | Text node | `text`, `fontSize`, `fontFamily`, `fontStyle`, `fillColor` |
+| `create_text` | Text node with optional fixed-width column | `text`, `fontSize`, `fontFamily`, `fontStyle`, `fillColor`, `width`, `height`, `textAutoResize` |
 
 ### Fills & Colour
 
@@ -228,16 +228,16 @@ Per-tool timeout overrides: `health_check` → 3s, `export_node_as_png` → 30s,
 
 | Tool | Description | Key Params |
 |---|---|---|
-| `set_effect` | Drop shadow, inner shadow, blur, background blur | `nodeId`, `effects[]` (type, color, offset, blur, spread) |
+| `set_effect` | Drop shadow, inner shadow, blur, background blur | `nodeId`, `effects[]` (type, color, offset, blur, spread), `mode` (REPLACE \| APPEND) |
 | `set_blend_mode` | Layer blend mode | `nodeId`, `mode` (NORMAL, MULTIPLY, SCREEN, OVERLAY…) |
 
 ### Node Manipulation
 
 | Tool | Description | Key Params |
 |---|---|---|
-| `set_corner_radius` | Corner radius | `nodeId`, `radius` |
+| `set_corner_radius` | Corner radius — uniform or per-corner | `nodeId`, `radius` or `topLeft`, `topRight`, `bottomLeft`, `bottomRight` |
 | `set_opacity` | Opacity 0–1 | `nodeId`, `opacity` |
-| `set_text_style` | Modify text properties | `nodeId`, `fontSize`, `fontFamily`, `fontStyle`, `letterSpacing`, `lineHeight`, `textAlign`, `fillColor` |
+| `set_text_style` | Modify text properties + text box size | `nodeId`, `fontSize`, `fontFamily`, `fontStyle`, `letterSpacing`, `lineHeight`, `textAlign`, `fillColor`, `width`, `height`, `textAutoResize` |
 | `rename_node` | Rename a node | `nodeId`, `name` |
 | `set_visibility` | Show or hide a node | `nodeId`, `visible` |
 | `reorder_node` | Change Z-order within parent | `nodeId`, `action` (BRING_TO_FRONT / SEND_TO_BACK / BRING_FORWARD / SEND_BACKWARD) or `index` |
@@ -287,6 +287,14 @@ Per-tool timeout overrides: `health_check` → 3s, `export_node_as_png` → 30s,
 |---|---|---|
 | `register_node` | Save named alias for a node ID (persists in document) | `alias`, `nodeId` |
 | `resolve_node` | Look up node ID by alias | `alias` |
+
+### Color Registry
+
+| Tool | Description | Key Params |
+|---|---|---|
+| `register_color` | Save a named color to the document palette (0–1) | `alias`, `r`, `g`, `b`, `a` |
+| `resolve_color` | Look up a color by alias | `alias` |
+| `list_colors` | List all registered colors in the document | — |
 
 ### Styles & Fonts
 

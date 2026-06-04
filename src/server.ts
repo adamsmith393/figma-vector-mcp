@@ -295,7 +295,7 @@ server.tool(
 
 server.tool(
   "create_text",
-  "Create a text node on the Figma canvas.",
+  "Create a text node on the Figma canvas. Use width to fix the column width and enable text wrapping.",
   {
     text: z.string().describe("Text content"),
     ...Position,
@@ -305,6 +305,9 @@ server.tool(
     fontFamily: z.string().optional().default("Inter"),
     fontStyle: z.string().optional().default("Regular"),
     fillColor: Color.optional(),
+    width: z.number().positive().optional().describe("Fixed column width in px — enables text wrapping. Height grows automatically unless height is also set."),
+    height: z.number().positive().optional().describe("Fixed height in px — clips or scrolls content. Only meaningful when width is also set."),
+    textAutoResize: z.enum(["WIDTH_AND_HEIGHT", "HEIGHT", "NONE"]).optional().describe("Resize behaviour. HEIGHT (default when width set): fix width, grow height. NONE: fixed box. WIDTH_AND_HEIGHT: auto-size both (default)."),
   },
   async (params) => {
     try { return ok(await sendCommandToFigma("create_text", params)); }
@@ -439,7 +442,7 @@ server.tool(
 
 server.tool(
   "set_text_style",
-  "Modify typographic properties of an existing text node without replacing its content.",
+  "Modify typographic properties of an existing text node without replacing its content. Also use to set or update text box width and wrapping.",
   {
     ...NodeId,
     fontSize: z.number().positive().optional(),
@@ -449,6 +452,9 @@ server.tool(
     lineHeight: z.union([z.number(), z.literal("AUTO")]).optional().describe("Line height in pixels or 'AUTO'"),
     textAlign: z.enum(["LEFT", "CENTER", "RIGHT", "JUSTIFIED"]).optional(),
     fillColor: Color.optional(),
+    width: z.number().positive().optional().describe("Fix column width in px to enable wrapping"),
+    height: z.number().positive().optional().describe("Fix height in px (clips content)"),
+    textAutoResize: z.enum(["WIDTH_AND_HEIGHT", "HEIGHT", "NONE"]).optional(),
   },
   async (params) => {
     try { return ok(await sendCommandToFigma("set_text_style", params)); }
@@ -458,8 +464,15 @@ server.tool(
 
 server.tool(
   "set_corner_radius",
-  "Set the corner radius of a rectangle or frame.",
-  { ...NodeId, radius: z.number().min(0) },
+  "Set corner radius of a rectangle or frame. Use radius for uniform corners or topLeft/topRight/bottomLeft/bottomRight for individual corners (e.g. pill, tab, card shapes).",
+  {
+    ...NodeId,
+    radius: z.number().min(0).optional().describe("Uniform radius for all corners"),
+    topLeft: z.number().min(0).optional(),
+    topRight: z.number().min(0).optional(),
+    bottomLeft: z.number().min(0).optional(),
+    bottomRight: z.number().min(0).optional(),
+  },
   async (params) => {
     try { return ok(await sendCommandToFigma("set_corner_radius", params)); }
     catch (e) { return err("set_corner_radius", e); }
@@ -793,7 +806,7 @@ const EffectColor = z.object({ r: z.number(), g: z.number(), b: z.number(), a: z
 
 server.tool(
   "set_effect",
-  "Apply effects (drop shadow, inner shadow, layer blur, background blur) to a node. Replaces existing effects.",
+  "Apply effects (drop shadow, inner shadow, layer blur, background blur) to a node. Use mode REPLACE (default) to overwrite all effects, or APPEND to add to existing ones.",
   {
     ...NodeId,
     effects: z.array(z.object({
@@ -804,6 +817,7 @@ server.tool(
       spread: z.number().optional().describe("Shadow spread in px (shadow types only, default 0)"),
       visible: z.boolean().optional().default(true),
     })).min(1).describe("One or more effects to apply"),
+    mode: z.enum(["REPLACE", "APPEND"]).optional().default("REPLACE").describe("REPLACE overwrites all existing effects (default). APPEND adds to the existing effects array."),
   },
   async (params) => {
     try { return ok(await sendCommandToFigma("set_effect", params)); }
@@ -904,6 +918,44 @@ server.tool(
   async (params) => {
     try { return ok(await sendCommandToFigma("resolve_node", params)); }
     catch (e) { return err("resolve_node", e); }
+  }
+);
+
+// ── Color token registry (F-005) ─────────────────────────────────────────────
+
+server.tool(
+  "register_color",
+  "Save a named color alias to the document palette. All RGB values are 0–1. Use resolve_color or list_colors to retrieve.",
+  {
+    alias: z.string().describe("Name for this color, e.g. 'brand-blue', 'amber', 'near-black'"),
+    r: z.number().min(0).max(1),
+    g: z.number().min(0).max(1),
+    b: z.number().min(0).max(1),
+    a: z.number().min(0).max(1).optional().default(1),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("register_color", params)); }
+    catch (e) { return err("register_color", e); }
+  }
+);
+
+server.tool(
+  "resolve_color",
+  "Look up a color by its registered alias. Returns r, g, b, a values (0–1).",
+  { alias: z.string().describe("The color alias to look up") },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("resolve_color", params)); }
+    catch (e) { return err("resolve_color", e); }
+  }
+);
+
+server.tool(
+  "list_colors",
+  "List all color aliases registered in this document's palette.",
+  {},
+  async () => {
+    try { return ok(await sendCommandToFigma("list_colors", {})); }
+    catch (e) { return err("list_colors", e); }
   }
 );
 
