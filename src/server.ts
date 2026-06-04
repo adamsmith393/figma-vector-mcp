@@ -517,6 +517,42 @@ server.tool(
 );
 
 server.tool(
+  "rename_node",
+  "Rename a Figma node.",
+  { ...NodeId, name: z.string().describe("New name for the node") },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("rename_node", params)); }
+    catch (e) { return err("rename_node", e); }
+  }
+);
+
+server.tool(
+  "set_visibility",
+  "Show or hide a Figma node.",
+  { ...NodeId, visible: z.boolean().describe("true = visible, false = hidden") },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("set_visibility", params)); }
+    catch (e) { return err("set_visibility", e); }
+  }
+);
+
+server.tool(
+  "reorder_node",
+  "Change a node's Z-order within its parent. Use action for relative moves or index for an absolute position (0 = bottom of stack).",
+  {
+    ...NodeId,
+    action: z.enum(["BRING_TO_FRONT", "SEND_TO_BACK", "BRING_FORWARD", "SEND_BACKWARD"]).optional()
+      .describe("Relative reorder action"),
+    index: z.number().int().min(0).optional()
+      .describe("Absolute stack index (0 = bottom). Overrides action if both provided."),
+  },
+  async (params) => {
+    try { return ok(await sendCommandToFigma("reorder_node", params)); }
+    catch (e) { return err("reorder_node", e); }
+  }
+);
+
+server.tool(
   "group_nodes",
   "Group multiple Figma nodes into a group layer.",
   { nodeIds: z.array(z.string()).min(1).describe("Array of node IDs to group"), ...Name, ...ParentId },

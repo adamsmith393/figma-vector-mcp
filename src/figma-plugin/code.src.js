@@ -216,6 +216,9 @@ async function handleCommand(command, params) {
     case 'delete_node':             return deleteNode(params);
     case 'clone_node':              return cloneNode(params);
     case 'set_opacity':             return setOpacity(params);
+    case 'rename_node':             return renameNode(params);
+    case 'set_visibility':          return setVisibility(params);
+    case 'reorder_node':            return reorderNode(params);
     case 'set_effect':              return setEffect(params);
     case 'set_blend_mode':          return setBlendMode(params);
     case 'set_image_fill':          return setImageFill(params);
@@ -729,6 +732,55 @@ async function setOpacity(params) {
   if (!('opacity' in node)) throw new Error(`Node ${nodeId} does not support opacity`);
   node.opacity = Math.max(0, Math.min(1, opacity));
   return nodeInfo(node);
+}
+
+// ─── Node rename, visibility, reorder ────────────────────────────────────────
+
+async function renameNode(params) {
+  var nodeId = params.nodeId;
+  var name = params.name;
+  var node = await figma.getNodeByIdAsync(nodeId);
+  if (!node) throw new Error('Node ' + nodeId + ' not found');
+  node.name = name;
+  return { id: node.id, name: node.name, type: node.type };
+}
+
+async function setVisibility(params) {
+  var nodeId = params.nodeId;
+  var visible = params.visible;
+  var node = await figma.getNodeByIdAsync(nodeId);
+  if (!node) throw new Error('Node ' + nodeId + ' not found');
+  if (!('visible' in node)) throw new Error('Node ' + nodeId + ' does not support visibility');
+  node.visible = visible;
+  return { id: node.id, name: node.name, type: node.type, visible: node.visible };
+}
+
+async function reorderNode(params) {
+  var nodeId = params.nodeId;
+  var action = params.action || null;
+  var index = (params.index != null) ? params.index : null;
+  var node = await figma.getNodeByIdAsync(nodeId);
+  if (!node) throw new Error('Node ' + nodeId + ' not found');
+  var parent = node.parent;
+  if (!parent) throw new Error('Node ' + nodeId + ' has no parent');
+  var siblings = parent.children;
+  var currentIndex = siblings.indexOf(node);
+  var targetIndex;
+  if (index != null) {
+    targetIndex = Math.max(0, Math.min(siblings.length - 1, index));
+  } else if (action === 'BRING_TO_FRONT') {
+    targetIndex = siblings.length - 1;
+  } else if (action === 'SEND_TO_BACK') {
+    targetIndex = 0;
+  } else if (action === 'BRING_FORWARD') {
+    targetIndex = Math.min(siblings.length - 1, currentIndex + 1);
+  } else if (action === 'SEND_BACKWARD') {
+    targetIndex = Math.max(0, currentIndex - 1);
+  } else {
+    throw new Error('reorder_node: provide action or index');
+  }
+  parent.insertChild(targetIndex, node);
+  return { id: node.id, name: node.name, type: node.type, index: targetIndex };
 }
 
 // ─── Effects, blend modes, image fill ────────────────────────────────────────
@@ -1365,7 +1417,7 @@ async function healthCheck() {
   return {
     status: 'ok',
     plugin: 'Figma Vector MCP',
-    version: '0.2.0',
+    version: '0.2.1',
     currentPage: { id: figma.currentPage.id, name: figma.currentPage.name },
     timestamp: Date.now(),
   };

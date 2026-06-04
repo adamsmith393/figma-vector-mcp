@@ -2,7 +2,7 @@
 
 A Figma plugin + MCP server that lets Claude (or any MCP client) create and manipulate fully-editable vector nodes on the Figma canvas — paths, shapes, gradients, text, effects, image fills, and more — via a local WebSocket relay.
 
-**Version 0.2.0** — 40 tools across creation, styling, layout, components, effects, pages, and export.
+**Version 0.2.1** — 43 tools across creation, styling, layout, components, effects, pages, and export.
 
 ## Why This Exists
 
@@ -226,6 +226,9 @@ Per-tool timeout overrides: `health_check` → 3s, `export_node_as_png` → 30s,
 | `set_corner_radius` | Corner radius | `nodeId`, `radius` |
 | `set_opacity` | Opacity 0–1 | `nodeId`, `opacity` |
 | `set_text_style` | Modify text properties | `nodeId`, `fontSize`, `fontFamily`, `fontStyle`, `letterSpacing`, `lineHeight`, `textAlign`, `fillColor` |
+| `rename_node` | Rename a node | `nodeId`, `name` |
+| `set_visibility` | Show or hide a node | `nodeId`, `visible` |
+| `reorder_node` | Change Z-order within parent | `nodeId`, `action` (BRING_TO_FRONT / SEND_TO_BACK / BRING_FORWARD / SEND_BACKWARD) or `index` |
 | `move_node` | Reposition | `nodeId`, `x`, `y` |
 | `resize_node` | Resize | `nodeId`, `width`, `height` |
 | `delete_node` | Remove from canvas | `nodeId` |
