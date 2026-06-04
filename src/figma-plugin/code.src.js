@@ -947,6 +947,8 @@ async function getNodeInfo(params) {
     info.paddingLeft = node.paddingLeft;
     info.primaryAxisAlignItems = node.primaryAxisAlignItems;
     info.counterAxisAlignItems = node.counterAxisAlignItems;
+    info.primaryAxisSizingMode = node.primaryAxisSizingMode;
+    info.counterAxisSizingMode = node.counterAxisSizingMode;
   }
 
   // Text properties
