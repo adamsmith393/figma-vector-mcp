@@ -724,11 +724,9 @@ async function setCornerRadius(params) {
   if (!node) throw new Error('Node ' + nodeId + ' not found');
   if (!('cornerRadius' in node)) throw new Error('Node ' + nodeId + ' does not support corner radius');
 
-  // F-003: individual corner radii
+  // F-003: individual corner radii — set directly, never touch cornerRadius when using individual values
   var hasIndividual = params.topLeft != null || params.topRight != null || params.bottomLeft != null || params.bottomRight != null;
   if (hasIndividual) {
-    // Setting individual radii requires cornerRadius to be mixed first
-    node.cornerRadius = figma.mixed;
     if (params.topLeft != null)     node.topLeftRadius     = params.topLeft;
     if (params.topRight != null)    node.topRightRadius    = params.topRight;
     if (params.bottomLeft != null)  node.bottomLeftRadius  = params.bottomLeft;
@@ -1069,6 +1067,20 @@ async function getNodeInfo(params) {
     info.textAlignHorizontal = node.textAlignHorizontal;
     info.letterSpacing = node.letterSpacing !== figma.mixed ? node.letterSpacing : 'mixed';
     info.lineHeight = node.lineHeight !== figma.mixed ? node.lineHeight : 'mixed';
+    info.textAutoResize = node.textAutoResize;
+  }
+
+  // Effects (INC-015)
+  if ('effects' in node && node.effects) {
+    info.effects = Array.from(node.effects).map(function(e) {
+      var out = { type: e.type, visible: e.visible, blur: e.radius };
+      if (e.type === 'DROP_SHADOW' || e.type === 'INNER_SHADOW') {
+        out.color = { r: e.color.r, g: e.color.g, b: e.color.b, a: e.color.a };
+        out.offset = { x: e.offset.x, y: e.offset.y };
+        out.spread = e.spread;
+      }
+      return out;
+    });
   }
 
   return info;
@@ -1525,7 +1537,7 @@ async function healthCheck() {
   return {
     status: 'ok',
     plugin: 'Figma Vector MCP',
-    version: '0.3.0',
+    version: '0.3.1',
     currentPage: { id: figma.currentPage.id, name: figma.currentPage.name },
     timestamp: Date.now(),
   };

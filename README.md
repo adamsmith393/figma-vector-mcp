@@ -7,7 +7,7 @@ Developed by **[Working Model Inc](https://workingmodel.co)**
 [![npm version](https://img.shields.io/npm/v/figma-vector-mcp)](https://www.npmjs.com/package/figma-vector-mcp)
 [![npm downloads](https://img.shields.io/npm/dm/figma-vector-mcp)](https://www.npmjs.com/package/figma-vector-mcp)
 
-**Version 0.3.0** — 49 tools across creation, styling, layout, components, effects, pages, and export.
+**Version 0.3.1** — 49 tools across creation, styling, layout, components, effects, pages, and export.
 
 ## Why This Exists
 
