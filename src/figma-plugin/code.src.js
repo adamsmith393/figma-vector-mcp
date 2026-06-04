@@ -1040,7 +1040,12 @@ async function getNodeInfo(params) {
   if ('dashPattern' in node) info.dashPattern = node.dashPattern;
 
   // Corner radius
-  if ('cornerRadius' in node) info.cornerRadius = node.cornerRadius;
+  if ('cornerRadius' in node) {
+    info.cornerRadius = (node.cornerRadius === figma.mixed)
+      ? { topLeft: node.topLeftRadius, topRight: node.topRightRadius,
+          bottomLeft: node.bottomLeftRadius, bottomRight: node.bottomRightRadius }
+      : node.cornerRadius;
+  }
 
   // Constraints
   if ('constraints' in node) info.constraints = node.constraints;
@@ -1537,7 +1542,7 @@ async function healthCheck() {
   return {
     status: 'ok',
     plugin: 'Figma Vector MCP',
-    version: '0.3.1',
+    version: '0.3.2',
     currentPage: { id: figma.currentPage.id, name: figma.currentPage.name },
     timestamp: Date.now(),
   };

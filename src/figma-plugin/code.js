@@ -909,7 +909,14 @@
     if ("strokeWeight" in node) info.strokeWeight = node.strokeWeight;
     if ("strokeAlign" in node) info.strokeAlign = node.strokeAlign;
     if ("dashPattern" in node) info.dashPattern = node.dashPattern;
-    if ("cornerRadius" in node) info.cornerRadius = node.cornerRadius;
+    if ("cornerRadius" in node) {
+      info.cornerRadius = node.cornerRadius === figma.mixed ? {
+        topLeft: node.topLeftRadius,
+        topRight: node.topRightRadius,
+        bottomLeft: node.bottomLeftRadius,
+        bottomRight: node.bottomRightRadius
+      } : node.cornerRadius;
+    }
     if ("constraints" in node) info.constraints = node.constraints;
     if ("layoutMode" in node) {
       info.layoutMode = node.layoutMode;
