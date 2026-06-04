@@ -2,6 +2,8 @@
 
 A Figma plugin + MCP server that lets Claude (or any MCP client) create and manipulate fully-editable vector nodes on the Figma canvas — paths, shapes, gradients, text, effects, image fills, and more — via a local WebSocket relay.
 
+Developed by **[Working Model Inc](https://workingmodel.co)**
+
 **Version 0.2.1** — 43 tools across creation, styling, layout, components, effects, pages, and export.
 
 ## Why This Exists
