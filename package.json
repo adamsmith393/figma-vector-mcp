@@ -1,6 +1,7 @@
 {
   "name": "figma-vector-mcp",
-  "version": "0.3.2",
+  "version": "0.3.3",
+  "mcpName": "io.github.workingmodel/figma-vector-mcp",
   "description": "MCP server + Figma plugin for AI-driven vector creation on the Figma canvas",
   "license": "MIT",
   "repository": {

@@ -7,7 +7,7 @@ Developed by **[Working Model Inc](https://workingmodel.co)**
 [![npm version](https://img.shields.io/npm/v/figma-vector-mcp)](https://www.npmjs.com/package/figma-vector-mcp)
 [![npm downloads](https://img.shields.io/npm/dm/figma-vector-mcp)](https://www.npmjs.com/package/figma-vector-mcp)
 
-**Version 0.3.2** — 49 tools across creation, styling, layout, components, effects, pages, and export.
+**Version 0.3.3** — 58 tools across creation, styling, layout, components, effects, pages, and export.
 
 ## Why This Exists
 
@@ -166,7 +166,7 @@ The plugin saves your last URL and channel — pre-filled on next open. **Keep t
 ### 6 — Verify
 
 ```
-health_check → { "status": "ok", "version": "0.2.0", "currentPage": { ... } }
+health_check → { "status": "ok", "version": "0.3.3", "currentPage": { ... } }
 ```
 
 ---

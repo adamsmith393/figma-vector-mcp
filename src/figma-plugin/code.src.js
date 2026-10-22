@@ -1542,7 +1542,7 @@ async function healthCheck() {
   return {
     status: 'ok',
     plugin: 'Figma Vector MCP',
-    version: '0.3.2',
+    version: '0.3.3',
     currentPage: { id: figma.currentPage.id, name: figma.currentPage.name },
     timestamp: Date.now(),
   };

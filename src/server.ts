@@ -175,7 +175,7 @@ const ParentId = { parentId: z.string().optional().describe("Parent frame/group 
 
 const server = new McpServer({
   name: "FigmaVectorMCP",
-  version: "0.1.0",
+  version: "0.3.3",
 });
 
 // ── Connection ──────────────────────────────────────────────────────────────
