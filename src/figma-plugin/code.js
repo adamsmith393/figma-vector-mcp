@@ -306,7 +306,13 @@
   }
   function selectAndFocus(nodes) {
     figma.currentPage.selection = nodes;
-    figma.viewport.scrollAndZoomIntoView(nodes);
+    if (!nodes.every(isInView)) figma.viewport.scrollAndZoomIntoView(nodes);
+  }
+  function isInView(node) {
+    const box = node.absoluteBoundingBox;
+    const view = figma.viewport.bounds;
+    if (!box || !view) return false;
+    return box.x >= view.x && box.y >= view.y && box.x + box.width <= view.x + view.width && box.y + box.height <= view.y + view.height;
   }
   function sanitizeSvg(svg) {
     return svg.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "").replace(/<animate[^>]*\/>/gi, "").replace(/<animate[^>]*>[\s\S]*?<\/animate>/gi, "").replace(/<animateTransform[^>]*\/>/gi, "").replace(/<animateTransform[^>]*>[\s\S]*?<\/animateTransform>/gi, "").replace(/<defs[\s\S]*?<\/defs>/gi, "").replace(/fill="url\([^)]*\)"/gi, 'fill="none"').replace(/stroke="url\([^)]*\)"/gi, 'stroke="none"').replace(/fill:url\([^)]*\)/gi, "fill:none").replace(/stroke:url\([^)]*\)/gi, "stroke:none");
@@ -314,12 +320,24 @@
   function rgbaToFigma(r, g, b, a = 1) {
     return { r, g, b, a };
   }
+  function svgPaint(attr, color) {
+    const channels = [color.r, color.g, color.b].map((c) => Math.round(c * 255)).join(",");
+    const alpha = color.a != null ? ` ${attr}-opacity="${color.a}"` : "";
+    return `${attr}="rgb(${channels})"${alpha}`;
+  }
+  function fitFrameToContent(frame) {
+    frame.clipsContent = false;
+    const right = Math.max(1, ...frame.children.map((c) => c.x + c.width));
+    const bottom = Math.max(1, ...frame.children.map((c) => c.y + c.height));
+    frame.resizeWithoutConstraints(right, bottom);
+  }
   async function createVectorFromSvg(params) {
-    const { svg, x, y, name, parentId } = params;
+    const { svg, x, y, name, parentId, fitToContent } = params;
     if (!svg) throw new Error("svg parameter is required");
     const clean = sanitizeSvg(svg);
     const node = figma.createNodeFromSvg(clean);
     node.name = name || "Vector";
+    if (fitToContent) fitFrameToContent(node);
     applyPosition(node, x, y);
     (await resolveParent(parentId)).appendChild(node);
     selectAndFocus([node]);
@@ -329,20 +347,20 @@
     const { d, x, y, name, parentId, fillColor, strokeColor, strokeWeight } = params;
     if (!d) throw new Error("d parameter is required");
     const w = 100, h = 100;
-    const fill = fillColor ? `fill="rgb(${fillColor.r},${fillColor.g},${fillColor.b})"` : 'fill="none"';
-    const stroke = strokeColor ? `stroke="rgb(${strokeColor.r},${strokeColor.g},${strokeColor.b})" stroke-width="${strokeWeight || 1}"` : "";
+    const fill = fillColor ? svgPaint("fill", fillColor) : 'fill="none"';
+    const stroke = strokeColor ? `${svgPaint("stroke", strokeColor)} stroke-width="${strokeWeight || 1}"` : "";
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><path d="${d}" ${fill} ${stroke}/></svg>`;
-    return createVectorFromSvg({ svg, x, y, name: name || "Path", parentId });
+    return createVectorFromSvg({ svg, x, y, name: name || "Path", parentId, fitToContent: true });
   }
   async function createPolyline(params) {
     const { points, x, y, name, parentId, strokeColor, strokeWeight = 1, closed = false } = params;
     if (!points || !Array.isArray(points) || points.length < 2) throw new Error("points must be an array of at least 2 [x,y] pairs");
     const pts = points.map(([px, py]) => `${px},${py}`).join(" ");
     const tag = closed ? "polygon" : "polyline";
-    const sc = strokeColor ? `rgb(${strokeColor.r},${strokeColor.g},${strokeColor.b})` : "#000000";
+    const stroke = svgPaint("stroke", strokeColor || { r: 0, g: 0, b: 0 });
     const fill = closed ? strokeColor ? "none" : "none" : "none";
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><${tag} points="${pts}" fill="${fill}" stroke="${sc}" stroke-width="${strokeWeight}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-    return createVectorFromSvg({ svg, x, y, name: name || "Polyline", parentId });
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><${tag} points="${pts}" fill="${fill}" ${stroke} stroke-width="${strokeWeight}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    return createVectorFromSvg({ svg, x, y, name: name || "Polyline", parentId, fitToContent: true });
   }
   async function createFrame(params) {
     const { x, y, width = 100, height = 100, name, parentId, fillColor } = params;

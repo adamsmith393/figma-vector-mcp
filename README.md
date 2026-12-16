@@ -130,7 +130,7 @@ Listens on `ws://localhost:3055`. **Auto-start on login (macOS):**
 ### 4 — Configure the MCP server
 
 ```bash
-# Auto-detect Claude Code / Cursor and write config:
+# Auto-detect Claude Code / Cursor and add the server:
 ./scripts/setup.sh
 
 # Local build:
@@ -140,7 +140,15 @@ Listens on `ws://localhost:3055`. **Auto-start on login (macOS):**
 ./scripts/setup.sh --hooks
 ```
 
-**Manual config** (`~/.claude/settings.json` or `~/.cursor/mcp.json`):
+**Claude Code, by hand:**
+
+```bash
+claude mcp add --scope user FigmaVectorMCP -e FVMCP_CHANNEL=figma-vector-mcp -- bunx figma-vector-mcp@latest
+```
+
+Run `claude mcp list` to check it's there, then start a new session.
+
+**Cursor, by hand** (`~/.cursor/mcp.json`):
 
 ```json
 {
