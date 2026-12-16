@@ -346,8 +346,8 @@ function svgPaint(attr, color) {
 // Size the frame to what was drawn and stop it clipping anything past the guess.
 function fitFrameToContent(frame) {
   frame.clipsContent = false;
-  const right = Math.max(1, ...frame.children.map(c => c.x + c.width));
-  const bottom = Math.max(1, ...frame.children.map(c => c.y + c.height));
+  const right = frame.children.reduce((max, c) => Math.max(max, c.x + c.width), 1);
+  const bottom = frame.children.reduce((max, c) => Math.max(max, c.y + c.height), 1);
   frame.resizeWithoutConstraints(right, bottom);
 }
 
