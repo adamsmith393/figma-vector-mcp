@@ -473,7 +473,7 @@
       var cy = center && center[1] != null ? center[1] : 0.5;
       paint = {
         type: "GRADIENT_RADIAL",
-        gradientTransform: [[0.5, 0, cx], [0, 0.5, cy]],
+        gradientTransform: [[1, 0, 0.5 - cx], [0, 1, 0.5 - cy]],
         gradientStops
       };
     } else if (type === "ANGULAR") {
@@ -495,7 +495,7 @@
       var dcy = center && center[1] != null ? center[1] : 0.5;
       paint = {
         type: "GRADIENT_DIAMOND",
-        gradientTransform: [[0.5, 0, dcx], [0, 0.5, dcy]],
+        gradientTransform: [[1, 0, 0.5 - dcx], [0, 1, 0.5 - dcy]],
         gradientStops
       };
     } else {

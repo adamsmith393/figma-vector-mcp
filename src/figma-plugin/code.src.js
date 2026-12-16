@@ -524,13 +524,14 @@ async function setGradientFill(params) {
     };
   } else if (type === 'RADIAL') {
     // RADIAL: circular gradient centred at `center` (default 0.5, 0.5).
-    // Figma's GRADIENT_RADIAL transform: [[scaleX, 0, cx], [0, scaleY, cy]]
-    // scaleX/scaleY control the radius (0.5 = fills the node half-width in each direction).
+    // Figma's gradientTransform maps node space to gradient space, where the gradient's
+    // centre is (0.5, 0.5), so moving the centre to (cx, cy) is a shift of 0.5 - cx, 0.5 - cy.
+    // Scale 1 puts the last stop half the node's width/height from the centre.
     var cx = (center && center[0] != null) ? center[0] : 0.5;
     var cy = (center && center[1] != null) ? center[1] : 0.5;
     paint = {
       type: 'GRADIENT_RADIAL',
-      gradientTransform: [[0.5, 0, cx], [0, 0.5, cy]],
+      gradientTransform: [[1, 0, 0.5 - cx], [0, 1, 0.5 - cy]],
       gradientStops: gradientStops,
     };
   } else if (type === 'ANGULAR') {
@@ -555,12 +556,12 @@ async function setGradientFill(params) {
     var dcy = (center && center[1] != null) ? center[1] : 0.5;
     paint = {
       type: 'GRADIENT_DIAMOND',
-      gradientTransform: [[0.5, 0, dcx], [0, 0.5, dcy]],
+      gradientTransform: [[1, 0, 0.5 - dcx], [0, 1, 0.5 - dcy]],
       gradientStops: gradientStops,
     };
   } else {
     // LINEAR: angle in degrees, where 0° = top→bottom, 90° = left→right.
-    // Figma's gradientTransform maps the gradient's own coordinate space onto the node.
+    // Figma's gradientTransform maps node space to gradient space.
     var lrad = ((angle - 90) * Math.PI) / 180;
     var lcos = Math.cos(lrad);
     var lsin = Math.sin(lrad);
