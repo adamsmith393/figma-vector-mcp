@@ -6,11 +6,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/adamsmith393/figma-vector-mcp.git"
+    "url": "git+https://github.com/workingmodel/figma-vector-mcp.git"
   },
-  "homepage": "https://github.com/adamsmith393/figma-vector-mcp#readme",
+  "homepage": "https://github.com/workingmodel/figma-vector-mcp#readme",
   "bugs": {
-    "url": "https://github.com/adamsmith393/figma-vector-mcp/issues"
+    "url": "https://github.com/workingmodel/figma-vector-mcp/issues"
   },
   "module": "dist/server.js",
   "main": "dist/server.js",
