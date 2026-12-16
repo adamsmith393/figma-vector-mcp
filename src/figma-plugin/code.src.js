@@ -290,9 +290,20 @@ function applyPosition(node, x, y) {
   node.y = (y != null) ? y : 0;
 }
 
+// Select new nodes, but only move the view when one of them is out of sight.
+// Zooming to every shape made the canvas lurch while a drawing was being built.
 function selectAndFocus(nodes) {
   figma.currentPage.selection = nodes;
-  figma.viewport.scrollAndZoomIntoView(nodes);
+  if (!nodes.every(isInView)) figma.viewport.scrollAndZoomIntoView(nodes);
+}
+
+function isInView(node) {
+  const box = node.absoluteBoundingBox;
+  const view = figma.viewport.bounds;
+  if (!box || !view) return false;
+  return box.x >= view.x && box.y >= view.y &&
+    box.x + box.width <= view.x + view.width &&
+    box.y + box.height <= view.y + view.height;
 }
 
 /** Strip SVG tags Figma cannot handle before passing to createNodeFromSvg */
@@ -324,14 +335,31 @@ function rgbaToFigma(r, g, b, a = 1) {
   return { r: r, g: g, b: b, a };
 }
 
+// SVG wants 0–255 channels. Passing 0–1 values straight through rounds them to black.
+function svgPaint(attr, color) {
+  const channels = [color.r, color.g, color.b].map(c => Math.round(c * 255)).join(',');
+  const alpha = (color.a != null) ? ` ${attr}-opacity="${color.a}"` : '';
+  return `${attr}="rgb(${channels})"${alpha}`;
+}
+
+// Paths and polylines don't say how big they are, so the SVG wrapper is a guess.
+// Size the frame to what was drawn and stop it clipping anything past the guess.
+function fitFrameToContent(frame) {
+  frame.clipsContent = false;
+  const right = frame.children.reduce((max, c) => Math.max(max, c.x + c.width), 1);
+  const bottom = frame.children.reduce((max, c) => Math.max(max, c.y + c.height), 1);
+  frame.resizeWithoutConstraints(right, bottom);
+}
+
 // ─── Vector creation ─────────────────────────────────────────────────────────
 
 async function createVectorFromSvg(params) {
-  const { svg, x, y, name, parentId } = params;
+  const { svg, x, y, name, parentId, fitToContent } = params;
   if (!svg) throw new Error('svg parameter is required');
   const clean = sanitizeSvg(svg);
   const node = figma.createNodeFromSvg(clean);
   node.name = name || 'Vector';
+  if (fitToContent) fitFrameToContent(node);
   applyPosition(node, x, y);
   (await resolveParent(parentId)).appendChild(node);
   selectAndFocus([node]);
@@ -343,13 +371,13 @@ async function createPath(params) {
   if (!d) throw new Error('d parameter is required');
   const w = 100, h = 100;
   const fill = fillColor
-    ? `fill="rgb(${fillColor.r},${fillColor.g},${fillColor.b})"`
+    ? svgPaint('fill', fillColor)
     : 'fill="none"';
   const stroke = strokeColor
-    ? `stroke="rgb(${strokeColor.r},${strokeColor.g},${strokeColor.b})" stroke-width="${strokeWeight || 1}"`
+    ? `${svgPaint('stroke', strokeColor)} stroke-width="${strokeWeight || 1}"`
     : '';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><path d="${d}" ${fill} ${stroke}/></svg>`;
-  return createVectorFromSvg({ svg, x, y, name: name || 'Path', parentId });
+  return createVectorFromSvg({ svg, x, y, name: name || 'Path', parentId, fitToContent: true });
 }
 
 async function createPolyline(params) {
@@ -357,10 +385,10 @@ async function createPolyline(params) {
   if (!points || !Array.isArray(points) || points.length < 2) throw new Error('points must be an array of at least 2 [x,y] pairs');
   const pts = points.map(([px, py]) => `${px},${py}`).join(' ');
   const tag = closed ? 'polygon' : 'polyline';
-  const sc = strokeColor ? `rgb(${strokeColor.r},${strokeColor.g},${strokeColor.b})` : '#000000';
+  const stroke = svgPaint('stroke', strokeColor || { r: 0, g: 0, b: 0 });
   const fill = closed ? (strokeColor ? 'none' : 'none') : 'none';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><${tag} points="${pts}" fill="${fill}" stroke="${sc}" stroke-width="${strokeWeight}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  return createVectorFromSvg({ svg, x, y, name: name || 'Polyline', parentId });
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><${tag} points="${pts}" fill="${fill}" ${stroke} stroke-width="${strokeWeight}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  return createVectorFromSvg({ svg, x, y, name: name || 'Polyline', parentId, fitToContent: true });
 }
 
 // ─── Primitives ──────────────────────────────────────────────────────────────
@@ -496,13 +524,14 @@ async function setGradientFill(params) {
     };
   } else if (type === 'RADIAL') {
     // RADIAL: circular gradient centred at `center` (default 0.5, 0.5).
-    // Figma's GRADIENT_RADIAL transform: [[scaleX, 0, cx], [0, scaleY, cy]]
-    // scaleX/scaleY control the radius (0.5 = fills the node half-width in each direction).
+    // Figma's gradientTransform maps node space to gradient space, where the gradient's
+    // centre is (0.5, 0.5), so moving the centre to (cx, cy) is a shift of 0.5 - cx, 0.5 - cy.
+    // Scale 1 puts the last stop half the node's width/height from the centre.
     var cx = (center && center[0] != null) ? center[0] : 0.5;
     var cy = (center && center[1] != null) ? center[1] : 0.5;
     paint = {
       type: 'GRADIENT_RADIAL',
-      gradientTransform: [[0.5, 0, cx], [0, 0.5, cy]],
+      gradientTransform: [[1, 0, 0.5 - cx], [0, 1, 0.5 - cy]],
       gradientStops: gradientStops,
     };
   } else if (type === 'ANGULAR') {
@@ -527,12 +556,12 @@ async function setGradientFill(params) {
     var dcy = (center && center[1] != null) ? center[1] : 0.5;
     paint = {
       type: 'GRADIENT_DIAMOND',
-      gradientTransform: [[0.5, 0, dcx], [0, 0.5, dcy]],
+      gradientTransform: [[1, 0, 0.5 - dcx], [0, 1, 0.5 - dcy]],
       gradientStops: gradientStops,
     };
   } else {
     // LINEAR: angle in degrees, where 0° = top→bottom, 90° = left→right.
-    // Figma's gradientTransform maps the gradient's own coordinate space onto the node.
+    // Figma's gradientTransform maps node space to gradient space.
     var lrad = ((angle - 90) * Math.PI) / 180;
     var lcos = Math.cos(lrad);
     var lsin = Math.sin(lrad);
@@ -1542,7 +1571,7 @@ async function healthCheck() {
   return {
     status: 'ok',
     plugin: 'Figma Vector MCP',
-    version: '0.3.3',
+    version: '0.3.4',
     currentPage: { id: figma.currentPage.id, name: figma.currentPage.name },
     timestamp: Date.now(),
   };

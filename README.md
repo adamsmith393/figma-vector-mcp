@@ -7,7 +7,7 @@ Developed by **[Working Model Inc](https://workingmodel.co)**
 [![npm version](https://img.shields.io/npm/v/figma-vector-mcp)](https://www.npmjs.com/package/figma-vector-mcp)
 [![npm downloads](https://img.shields.io/npm/dm/figma-vector-mcp)](https://www.npmjs.com/package/figma-vector-mcp)
 
-**Version 0.3.3** — 58 tools across creation, styling, layout, components, effects, pages, and export.
+**Version 0.3.4** — 58 tools across creation, styling, layout, components, effects, pages, and export.
 
 ## Why This Exists
 
@@ -130,7 +130,7 @@ Listens on `ws://localhost:3055`. **Auto-start on login (macOS):**
 ### 4 — Configure the MCP server
 
 ```bash
-# Auto-detect Claude Code / Cursor and write config:
+# Auto-detect Claude Code / Cursor and add the server:
 ./scripts/setup.sh
 
 # Local build:
@@ -140,7 +140,15 @@ Listens on `ws://localhost:3055`. **Auto-start on login (macOS):**
 ./scripts/setup.sh --hooks
 ```
 
-**Manual config** (`~/.claude/settings.json` or `~/.cursor/mcp.json`):
+**Claude Code, by hand:**
+
+```bash
+claude mcp add --scope user FigmaVectorMCP -e FVMCP_CHANNEL=figma-vector-mcp -- bunx figma-vector-mcp@latest
+```
+
+Run `claude mcp list` to check it's there, then start a new session.
+
+**Cursor, by hand** (`~/.cursor/mcp.json`):
 
 ```json
 {
@@ -166,7 +174,7 @@ The plugin saves your last URL and channel — pre-filled on next open. **Keep t
 ### 6 — Verify
 
 ```
-health_check → { "status": "ok", "version": "0.3.3", "currentPage": { ... } }
+health_check → { "status": "ok", "version": "0.3.4", "currentPage": { ... } }
 ```
 
 ---

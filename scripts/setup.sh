@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Figma Vector MCP — setup script
-# Detects Claude Code and/or Cursor and writes the MCP server config.
+# Detects Claude Code and/or Cursor and adds the MCP server to each.
 # Usage:
 #   ./scripts/setup.sh              → configure for npm package (bunx figma-vector-mcp@latest)
 #   ./scripts/setup.sh --local      → configure for local build (dist/server.js)
@@ -15,7 +15,8 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 BUN_BIN="$(which bun 2>/dev/null || echo 'bun')"
 BUNX_BIN="$(which bunx 2>/dev/null || echo 'bunx')"
 
-CLAUDE_SETTINGS="$HOME/.claude/settings.json"
+# Earlier versions wrote here, but Claude Code doesn't load MCP servers from this file.
+OLD_CLAUDE_SETTINGS="$HOME/.claude/settings.json"
 CURSOR_SETTINGS="$HOME/.cursor/mcp.json"
 LAUNCHD_PLIST="$HOME/Library/LaunchAgents/co.workingmodel.figma-vector-mcp.socket.plist"
 
@@ -41,10 +42,12 @@ done
 if [ $LOCAL -eq 1 ]; then
   MCP_COMMAND="$BUN_BIN"
   MCP_ARGS='["run", "'"$PROJECT_DIR/dist/server.js"'"]'
+  MCP_ARGV=(run "$PROJECT_DIR/dist/server.js")
   MODE_LABEL="local build ($PROJECT_DIR/dist/server.js)"
 else
   MCP_COMMAND="$BUNX_BIN"
   MCP_ARGS='["'"$PACKAGE_NAME"'@latest"]'
+  MCP_ARGV=("$PACKAGE_NAME@latest")
   MODE_LABEL="npm package ($PACKAGE_NAME@latest)"
 fi
 
@@ -96,7 +99,10 @@ if [ $UNINSTALL -eq 1 ]; then
   echo "=== Figma Vector MCP — Uninstall ==="
   echo ""
 
-  [ -f "$CLAUDE_SETTINGS" ] && remove_config "$CLAUDE_SETTINGS" || true
+  if command -v claude >/dev/null 2>&1; then
+    claude mcp remove --scope user FigmaVectorMCP || true
+  fi
+  [ -f "$OLD_CLAUDE_SETTINGS" ] && remove_config "$OLD_CLAUDE_SETTINGS" || true
   [ -f "$CURSOR_SETTINGS" ] && remove_config "$CURSOR_SETTINGS" || true
 
   if [ -f "$LAUNCHD_PLIST" ]; then
@@ -119,11 +125,18 @@ echo ""
 
 CONFIGURED=0
 
-if [ -f "$CLAUDE_SETTINGS" ] || [ -d "$HOME/.claude" ]; then
+if command -v claude >/dev/null 2>&1; then
   echo "Claude Code detected:"
-  mkdir -p "$(dirname "$CLAUDE_SETTINGS")"
-  [ -f "$CLAUDE_SETTINGS" ] || echo '{}' > "$CLAUDE_SETTINGS"
-  merge_config "$CLAUDE_SETTINGS" "$MCP_COMMAND" "$MCP_ARGS"
+  claude mcp remove --scope user FigmaVectorMCP >/dev/null 2>&1 || true
+  claude mcp add --scope user FigmaVectorMCP \
+    -e FVMCP_CHANNEL=figma-vector-mcp -- "$MCP_COMMAND" "${MCP_ARGV[@]}"
+  if [ -f "$OLD_CLAUDE_SETTINGS" ] && grep -q FigmaVectorMCP "$OLD_CLAUDE_SETTINGS"; then
+    remove_config "$OLD_CLAUDE_SETTINGS"
+  fi
+  CONFIGURED=1
+elif [ -d "$HOME/.claude" ]; then
+  echo "Claude Code: the 'claude' command isn't on your PATH. Run this where it is:"
+  echo "  claude mcp add --scope user FigmaVectorMCP -e FVMCP_CHANNEL=figma-vector-mcp -- $MCP_COMMAND ${MCP_ARGV[*]}"
   CONFIGURED=1
 fi
 

@@ -175,7 +175,7 @@ const ParentId = { parentId: z.string().optional().describe("Parent frame/group 
 
 const server = new McpServer({
   name: "FigmaVectorMCP",
-  version: "0.3.3",
+  version: "0.3.4",
 });
 
 // ── Connection ──────────────────────────────────────────────────────────────
@@ -209,7 +209,7 @@ server.tool(
 
 server.tool(
   "create_vector_from_svg",
-  "Place a fully editable vector node on the Figma canvas from an SVG string. Supports any valid SVG including paths, polylines, polygons, circles, and groups. The created node is fully editable in Figma.",
+  "Place a fully editable vector node on the Figma canvas from an SVG string. Supports any valid SVG including paths, polylines, polygons, circles, and groups. The created node is fully editable in Figma. SVG gradients, filters and masks are removed on import, and a shape filled with url(#...) comes out invisible: give every shape a solid fill, then call set_gradient_fill on the vector. Returns a frame with the vectors inside it (use get_node_info to get their IDs).",
   {
     svg: z.string().describe("Complete SVG string including <svg> wrapper"),
     ...Position,
@@ -225,7 +225,7 @@ server.tool(
 
 server.tool(
   "create_path",
-  "Create an editable vector from a single SVG path `d` attribute string. Shorthand for simple paths without a full SVG wrapper.",
+  "Create an editable vector from a single SVG path `d` attribute string. Shorthand for simple paths without a full SVG wrapper. Returns a frame sized to the path with the vector inside it; to add a gradient, call set_gradient_fill on that vector (use get_node_info to get its ID).",
   {
     d: z.string().describe("SVG path data string (the `d` attribute)"),
     ...Position,
