@@ -5,15 +5,15 @@
   "description": "Let Claude create and edit fully editable vector nodes on the Figma canvas.",
   "websiteUrl": "https://www.workingmodel.co/",
   "repository": {
-    "url": "https://github.com/workingmodel/wm-figma-vector-mcp",
+    "url": "https://github.com/adamsmith393/figma-vector-mcp",
     "source": "github"
   },
-  "version": "0.3.3",
+  "version": "0.3.4",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "figma-vector-mcp",
-      "version": "0.3.3",
+      "version": "0.3.4",
       "transport": {
         "type": "stdio"
       },
