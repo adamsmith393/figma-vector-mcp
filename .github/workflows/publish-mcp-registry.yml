@@ -1,0 +1,43 @@
+# Updates the MCP Registry listing from server.json. Run it by hand, after
+# publishing the same version to npm. GitHub's OIDC token proves the org owns
+# the io.github.workingmodel name, so no stored secret is needed.
+name: Publish to MCP Registry
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PUBLISHER_VERSION: v1.8.1
+      PUBLISHER_SHA256: a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check versions match and are on npm
+        run: |
+          V=$(jq -r .version server.json)
+          test "$V" = "$(jq -r .version package.json)"
+          test "$V" = "$(jq -r '.packages[0].version' server.json)"
+          test "$V" = "$(npm view "figma-vector-mcp@$V" version)"
+          echo "Publishing $V"
+
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL -o /tmp/p.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
+          echo "$PUBLISHER_SHA256  /tmp/p.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/p.tar.gz -C /tmp mcp-publisher
+
+      - name: Publish
+        run: |
+          /tmp/mcp-publisher login github-oidc
+          /tmp/mcp-publisher publish
